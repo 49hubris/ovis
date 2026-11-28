@@ -525,6 +525,7 @@ const BASE: Record<string, string> = {
   "New tab with agent…": "エージェントで新しいタブ…",
   "New worktree": "新しいワークツリー",
   "Open worktree…": "ワークツリーを開く…",
+  "Clean up worktrees…": "ワークツリーを整理…",
   "Earlier sessions…": "以前のセッション…",
   "Rename tab": "タブの名前を変更",
   "Zoom pane": "ペインをズーム",

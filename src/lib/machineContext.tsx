@@ -1,7 +1,7 @@
 import { createContext, useContext, useMemo, type RefObject } from "react";
 import * as api from "./api.ts";
 import type { HerdrIdentity, Machine } from "../../shared/machines.ts";
-import type { CreateWorktreeRequest, OpenWorktreeRequest, PaneDirection, PluginActionRequest, RemoveWorktreeRequest, SessionHistoryAgent, SessionResumeRequest, SplitPaneDirection } from "../../shared/protocol.ts";
+import type { CreateWorktreeRequest, OpenWorktreeRequest, PaneDirection, PluginActionRequest, RemoveWorktreeRequest, SessionHistoryAgent, SessionResumeRequest, SplitPaneDirection, WorktreeCleanupRequest } from "../../shared/protocol.ts";
 import type { ZoomMode } from "./layoutMap.ts";
 import { ReorderCoordinator } from "./workspaceOrder.ts";
 export const MachineContext = createContext("local");
@@ -63,6 +63,9 @@ export function useMachineApi() {
     readWorktreeInventory: (workspaces: readonly string[]) => api.readWorktreeInventory(workspaces, id),
     openWorktree: (request: OpenWorktreeRequest) => api.openWorktree(request, id),
     removeWorktree: (request: RemoveWorktreeRequest) => api.removeWorktree(request, id),
+    fetchWorktreeCleanup: (query: { workspaceId?: string; all?: boolean }, signal?: AbortSignal) => api.fetchWorktreeCleanup(query, id, signal),
+    fetchWorktreeCleanupSizes: (query: { workspaceId?: string; all?: boolean }, signal?: AbortSignal) => api.fetchWorktreeCleanupSizes(query, id, signal),
+    cleanupWorktrees: (request: WorktreeCleanupRequest) => api.cleanupWorktrees(request, id),
     renamePane: (pane: string, label: string) => api.renamePane(pane, label, id),
     renameAgent: (pane: string, name: string | null) => api.renameAgent(pane, name, id),
     splitPane: (pane: string, direction: SplitPaneDirection, focus = false) => api.splitPane(pane, direction, focus, id),

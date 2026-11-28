@@ -1,7 +1,8 @@
 /**
  * Korean for the keys only the workspace files use:
- * components/NewSessionDialog.tsx, components/WorktreeDialog.tsx, components/DirectoryBrowser.tsx,
- * components/RecentFolderChips.tsx, components/SessionHistory.tsx, lib/sessionHistory.ts.
+ * components/NewSessionDialog.tsx, components/WorktreeDialog.tsx, components/WorktreeCleanupPanel.tsx,
+ * components/DirectoryBrowser.tsx, components/RecentFolderChips.tsx, components/SessionHistory.tsx,
+ * lib/sessionHistory.ts.
  * Register and fixed terms follow ../i18n.ko.ts; a key another feature also uses goes there.
  */
 export const WORKSPACE_KO: Record<string, string> = {
@@ -11,6 +12,7 @@ export const WORKSPACE_KO: Record<string, string> = {
   "Show {n} more": "{n}개 더 보기",
   "New worktree · {name}": "새 워크트리 · {name}",
   "Open worktree · {name}": "워크트리 열기 · {name}",
+  "Clean up worktrees · {name}": "워크트리 정리 · {name}",
   "Install an agent · {name}": "에이전트 설치 · {name}",
   "Close worktree dialog": "워크트리 창 닫기",
   "A git worktree of this repository, checked out under herdr's worktree folder and opened as a workspace next to this one.": "브랜치를 별도 작업 폴더로 열어 독립적으로 작업합니다.",
@@ -95,4 +97,36 @@ export const WORKSPACE_KO: Record<string, string> = {
   "It is installed. Waiting for this PC to offer it here…": "설치됐어요. 이 PC에서 고를 수 있게 될 때까지 기다리는 중…",
   "Group": "그룹",
   "Where the Agents list shows it": "에이전트 목록에서 묶어 표시할 그룹",
+  "Cleanup scope": "정리 범위",
+  "This repository": "이 저장소",
+  "All on this PC": "이 PC 전체",
+  "Recalculate disk usage": "용량 다시 계산",
+  "Calculating…": "계산 중…",
+  "Safe to clean": "바로 정리 가능",
+  "Select all|worktree": "전체 선택",
+  "Clear selection|worktree": "선택 해제",
+  "All cleanable worktrees have been removed.": "정리 가능한 워크트리가 모두 삭제되었습니다.",
+  "Needs review": "확인 필요",
+  "In use · protected": "사용 중 · 보호됨",
+  "Main checkout": "기본 체크아웃",
+  "Agent active": "에이전트 실행 중",
+  "Current workspace": "현재 워크스페이스",
+  "{count} uncommitted": "미커밋 변경 {count}개",
+  "{count} unmerged": "미머지 커밋 {count}개",
+  "Merged|worktree": "머지됨",
+  "Closed|worktree": "닫힘",
+  "{count} selected": "{count}개 선택됨",
+  "{count} selected · {size}": "{count}개 선택됨 · {size}",
+  "Cleaning up…": "정리 중…",
+  "Delete {count}": "{count}개 삭제",
+  "Delete {count} ({size})": "{count}개 삭제 ({size})",
+  "Force delete {count}": "강제 삭제 {count}개",
+  "Force delete {count} ({size})": "강제 삭제 {count}개 ({size})",
+  "Includes {count} worktree with uncommitted or unmerged changes. Deleting it cannot be undone.": "미커밋 변경이나 머지되지 않은 커밋이 있는 워크트리 {count}개가 포함되었습니다. 삭제하면 되돌릴 수 없습니다.",
+  "Includes {count} worktrees with uncommitted or unmerged changes. Deleting them cannot be undone.": "미커밋 변경이나 머지되지 않은 커밋이 있는 워크트리 {count}개가 포함되었습니다. 삭제하면 되돌릴 수 없습니다.",
+  "Also delete merged local branches (git branch -d)": "머지된 로컬 브랜치도 함께 삭제 (git branch -d)",
+  "Cleaned up {count} worktree ({size} freed).": "워크트리 {count}개를 정리했습니다 ({size} 확보).",
+  "Cleaned up {count} worktrees ({size} freed).": "워크트리 {count}개를 정리했습니다 ({size} 확보).",
+  "Cleaned up {count} worktree.": "워크트리 {count}개를 정리했습니다.",
+  "Cleaned up {count} worktrees.": "워크트리 {count}개를 정리했습니다.",
 };

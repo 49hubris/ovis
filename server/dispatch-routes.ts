@@ -21,7 +21,7 @@ export const LOCAL_DRIVE_POSTS: readonly string[] = [
   "pane/prompt/answer", "layout/ratio", "workspace/create", "workspace/rename", "workspace/close",
   "pane/turn/cancel", "pane/turn/release", "pane/turn/cancel-children",
   "workspace/move", "workspace/directories", "workspace/pr/merge", "worktree/create", "worktree/open",
-  "worktree/remove", "tab/create", "tab/rename", "tab/close", "tab/move", "tab/move-to-workspace",
+  "worktree/remove", "worktree/cleanup", "tab/create", "tab/rename", "tab/close", "tab/move", "tab/move-to-workspace",
   "agent/rename", "sessions/resume", "plugin/action", "seen", "connection-diagnostics",
   "agent-catalog/install", "agent-catalog/sign-in", "usage/statusline", "usage/login", "usage/login/code",
   "usage/login/cancel", "usage/accounts", "cliproxy/login", "cliproxy/callback", "voice/transcribe", "telemetry",
@@ -67,5 +67,5 @@ export const DISPATCH_READS: ReadonlySet<string> = new Set([
   "pane/summary", "pane/omo-tasks", "pane/background-agent", "pane/plan", "pane/artifacts", "pane/btw", "pane/prompt",
   "workspace/directories", "workspace/diff/files", "workspace/diff/file", "workspace/diff/refs",
   "workspace/git/log", "workspace/git/branches", "workspace/git/show", "workspace/pr", "workspace/pr/log",
-  "worktree/list", "worktree/inventory", "fs/stat", "fs/file", "fs/favicon", "fs/text",
+  "worktree/list", "worktree/inventory", "worktree/cleanup", "worktree/cleanup/sizes", "fs/stat", "fs/file", "fs/favicon", "fs/text",
 ].map(path => `/api/${path}`));

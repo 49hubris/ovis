@@ -1,7 +1,8 @@
 /**
  * Simplified Chinese for the keys only the workspace files use:
- * components/NewSessionDialog.tsx, components/WorktreeDialog.tsx, components/DirectoryBrowser.tsx,
- * components/RecentFolderChips.tsx, components/SessionHistory.tsx, lib/sessionHistory.ts.
+ * components/NewSessionDialog.tsx, components/WorktreeDialog.tsx, components/WorktreeCleanupPanel.tsx,
+ * components/DirectoryBrowser.tsx, components/RecentFolderChips.tsx, components/SessionHistory.tsx,
+ * lib/sessionHistory.ts.
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
 export const WORKSPACE_ZH: Record<string, string> = {
@@ -11,6 +12,7 @@ export const WORKSPACE_ZH: Record<string, string> = {
   "Show {n} more": "再显示 {n} 个",
   "New worktree · {name}": "新建工作树 · {name}",
   "Open worktree · {name}": "打开工作树 · {name}",
+  "Clean up worktrees · {name}": "清理工作树 · {name}",
   "Install an agent · {name}": "安装代理 · {name}",
   "Close worktree dialog": "关闭工作树对话框",
   "A git worktree of this repository, checked out under herdr's worktree folder and opened as a workspace next to this one.": "将分支作为独立工作目录打开，互不干扰地进行开发。",
@@ -95,4 +97,36 @@ export const WORKSPACE_ZH: Record<string, string> = {
   "It is installed. Waiting for this PC to offer it here…": "已安装。正在等待这台电脑在这里提供它…",
   "Group": "分组",
   "Where the Agents list shows it": "在代理列表中分组显示的位置",
+  "Cleanup scope": "清理范围",
+  "This repository": "此仓库",
+  "All on this PC": "此电脑全部",
+  "Recalculate disk usage": "重新计算磁盘占用",
+  "Calculating…": "正在计算…",
+  "Safe to clean": "可直接清理",
+  "Select all|worktree": "全选",
+  "Clear selection|worktree": "取消选择",
+  "All cleanable worktrees have been removed.": "可清理的工作树已全部移除。",
+  "Needs review": "需确认",
+  "In use · protected": "使用中 · 已保护",
+  "Main checkout": "主检出目录",
+  "Agent active": "代理运行中",
+  "Current workspace": "当前工作区",
+  "{count} uncommitted": "{count} 项未提交更改",
+  "{count} unmerged": "{count} 个未合并提交",
+  "Merged|worktree": "已合并",
+  "Closed|worktree": "已关闭",
+  "{count} selected": "已选 {count} 项",
+  "{count} selected · {size}": "已选 {count} 项 · {size}",
+  "Cleaning up…": "正在清理…",
+  "Delete {count}": "删除 {count} 项",
+  "Delete {count} ({size})": "删除 {count} 项 ({size})",
+  "Force delete {count}": "强制删除 {count} 项",
+  "Force delete {count} ({size})": "强制删除 {count} 项 ({size})",
+  "Includes {count} worktree with uncommitted or unmerged changes. Deleting it cannot be undone.": "包含 {count} 个存在未提交更改或未合并提交的工作树，删除后无法恢复。",
+  "Includes {count} worktrees with uncommitted or unmerged changes. Deleting them cannot be undone.": "包含 {count} 个存在未提交更改或未合并提交的工作树，删除后无法恢复。",
+  "Also delete merged local branches (git branch -d)": "同时删除已合并的本地分支 (git branch -d)",
+  "Cleaned up {count} worktree ({size} freed).": "已清理 {count} 个工作树（释放 {size}）。",
+  "Cleaned up {count} worktrees ({size} freed).": "已清理 {count} 个工作树（释放 {size}）。",
+  "Cleaned up {count} worktree.": "已清理 {count} 个工作树。",
+  "Cleaned up {count} worktrees.": "已清理 {count} 个工作树。",
 };

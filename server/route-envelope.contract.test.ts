@@ -13,7 +13,7 @@ import type { DirectoryListing, FileInfo, ProjectFavicon } from "../shared/proto
  */
 const JSON_ROUTES = [
   "/api/workspace/directories", "/api/workspace/create", "/api/tab/create",
-  "/api/worktree/remove", "/api/worktree/create", "/api/worktree/open",
+  "/api/worktree/remove", "/api/worktree/cleanup", "/api/worktree/create", "/api/worktree/open",
   "/api/workspace/rename", "/api/workspace/move", "/api/workspace/close",
   "/api/tab/rename", "/api/tab/close", "/api/tab/move", "/api/tab/move-to-workspace", "/api/plugin/action",
   "/api/pane/rename", "/api/agent/rename", "/api/pane/find", "/api/pane/scroll",
@@ -24,6 +24,7 @@ const JSON_ROUTES = [
 
 const OWN_GET: Partial<Record<(typeof JSON_ROUTES)[number], [number, string | null]>> = {
   "/api/workspace/directories": [200, null],
+  "/api/worktree/cleanup": [400, "missing_workspace_id"],
   "/api/plugin/action": [400, "missing_plugin_id"],
   "/api/pane/scroll": [400, "missing_pane_id"],
 };

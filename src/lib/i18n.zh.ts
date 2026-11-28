@@ -530,6 +530,7 @@ const BASE: Record<string, string> = {
   "New tab with agent…": "用 Agent 新建标签页…",
   "New worktree": "新建工作树",
   "Open worktree…": "打开工作树…",
+  "Clean up worktrees…": "清理工作树…",
   "Earlier sessions…": "之前的会话…",
   "Rename tab": "重命名标签页",
   "Zoom pane": "放大窗格",

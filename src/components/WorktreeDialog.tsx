@@ -4,7 +4,7 @@
  */
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { GitBranch, X } from "lucide-react";
+import { GitBranch, Trash2, X } from "lucide-react";
 
 import "./WorktreeDialog.css";
 
@@ -13,6 +13,7 @@ import { MAX_LABEL_CHARS } from "../../shared/labels.ts";
 import { ApiError } from "../lib/api.ts";
 import { AddAgentPanel } from "./AddAgentPanel.tsx";
 import { AgentPicker, rememberAgent, rememberedAgent } from "./AgentPicker.tsx";
+import { WorktreeCleanupPanel, type WorktreeCleanupScope } from "./WorktreeCleanupPanel.tsx";
 import { MachineContext, useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { useT } from "../lib/i18n.ts";
 import { homeRelative } from "../lib/paletteFolders.ts";
@@ -23,12 +24,13 @@ import { suggestWorktreeBranch, worktreeLabel } from "../lib/worktreeName.ts";
 import { useSheetSwipe } from "../lib/sheets.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
 
-export type WorktreeDialogMode = "create" | "open";
+export type WorktreeDialogMode = "create" | "open" | "cleanup";
 
 interface Props {
   mode: WorktreeDialogMode;
   workspace: WorkspaceInfo;
   machineName?: string;
+  currentWorkspaceId?: string | null;
   onClose: () => void;
   onOpened: (opened: WorktreeOpened) => void;
   onOpenPane?: (paneId: string) => void;
@@ -73,19 +75,26 @@ function writeWorktreeDraft(key: string, draft: WorktreeDraft | null): void {
 
 const said = (reason: unknown): string => reason instanceof ApiError ? reason.detail : reason instanceof Error ? reason.message : String(reason);
 
-export interface WorktreeRequest { machineId: string; machineName?: string; workspace: WorkspaceInfo; mode: WorktreeDialogMode }
+export interface WorktreeRequest { machineId: string; machineName?: string; workspace: WorkspaceInfo; mode: WorktreeDialogMode; currentWorkspaceId?: string | null }
 
 export function WorktreeRequestDialog({ request, onClose, onOpened, onOpenPane }: { request: WorktreeRequest; onClose: () => void; onOpened: (opened: WorktreeOpened) => void; onOpenPane: (paneId: string) => void }) {
   return <MachineContext.Provider value={request.machineId}>
-    <WorktreeDialog key={`${request.machineId}\n${request.workspace.workspace_id}\n${request.mode}`} mode={request.mode} workspace={request.workspace} machineName={request.machineName} onClose={onClose} onOpened={onOpened} onOpenPane={onOpenPane} />
+    <WorktreeDialog key={`${request.machineId}\n${request.workspace.workspace_id}\n${request.mode}`} mode={request.mode} workspace={request.workspace} machineName={request.machineName} currentWorkspaceId={request.currentWorkspaceId} onClose={onClose} onOpened={onOpened} onOpenPane={onOpenPane} />
   </MachineContext.Provider>;
 }
 
-export function WorktreeDialog({ mode, workspace, machineName, onClose, onOpened, onOpenPane }: Props) {
+export function WorktreeDialog({ mode, workspace, machineName, currentWorkspaceId, onClose, onOpened, onOpenPane }: Props) {
   const t = useT();
   const { settings } = useSettings();
   const id = useId();
   const machineId = useMachineId();
+  const [activeMode, setActiveMode] = useState<WorktreeDialogMode>(mode);
+  const [cleanupScope, setCleanupScope] = useState<WorktreeCleanupScope>("repo");
+  const [cleanupBusy, setCleanupBusy] = useState(false);
+  useEffect(() => {
+    setActiveMode(mode);
+    setCleanupScope("repo");
+  }, [mode]);
   const draftKey = worktreeDraftKey(machineId, workspace.workspace_id);
   const initialDraft = mode === "create" ? readWorktreeDraft(draftKey) : null;
   const { createWorktree, fetchAgentKinds, fetchDirectories, listWorktrees, openWorktree } = useMachineApi();
@@ -102,13 +111,14 @@ export function WorktreeDialog({ mode, workspace, machineName, onClose, onOpened
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const busy = pending !== null || cleanupBusy;
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const first = useRef<HTMLInputElement>(null);
   const surface = useRef<HTMLFormElement>(null);
   const picker = useRef<HTMLButtonElement>(null);
-  useSheetSwipe(surface, pending ? null : onClose);
-  usePhoneSheetBack(() => { if (pending) return false; onClose(); });
+  useSheetSwipe(surface, busy ? null : onClose);
+  usePhoneSheetBack(() => { if (busy) return false; onClose(); });
   const opener = useRef<HTMLElement | null>(null);
 
   useLayoutEffect(() => {
@@ -120,7 +130,7 @@ export function WorktreeDialog({ mode, workspace, machineName, onClose, onOpened
       (first.current ?? surface.current?.querySelector<HTMLElement>(".worktree-row, .btn"))?.focus();
       first.current?.select();
     });
-  }, [mode, entries]);
+  }, [activeMode, entries]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== "Escape") return;
@@ -129,18 +139,18 @@ export function WorktreeDialog({ mode, workspace, machineName, onClose, onOpened
       if (picker.current?.getAttribute("aria-expanded") === "true") return;
       event.stopPropagation();
       event.preventDefault();
-      if (!pending) onClose();
+      if (!busy) onClose();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose, pending]);
+  }, [onClose, busy]);
   useEffect(() => {
-    if (mode !== "create") return;
+    if (activeMode !== "create") return;
     writeWorktreeDraft(draftKey, { branch, base, typedLabel, agentKind });
-  }, [mode, draftKey, branch, base, typedLabel, agentKind]);
+  }, [activeMode, draftKey, branch, base, typedLabel, agentKind]);
 
   useEffect(() => {
-    if (mode !== "create") return;
+    if (activeMode !== "create") return;
     let cancelled = false;
     const latest = agentReads.current();
     fetchAgentKinds().then(
@@ -152,17 +162,19 @@ export function WorktreeDialog({ mode, workspace, machineName, onClose, onOpened
       (reason: unknown) => { if (!cancelled && latest()) setError(said(reason)); },
     );
     return () => { cancelled = true; };
-  }, [mode, fetchAgentKinds]);
+  }, [activeMode, fetchAgentKinds]);
   useEffect(() => {
-    if (mode !== "open") return;
+    if (activeMode !== "open" && activeMode !== "cleanup") return;
     let cancelled = false;
-    listWorktrees(workspace.workspace_id).then(
-      (listing) => { if (!cancelled) setEntries(listing.worktrees); },
-      (reason: unknown) => { if (!cancelled) setError(said(reason)); },
-    );
+    if (activeMode === "open") {
+      listWorktrees(workspace.workspace_id).then(
+        (listing) => { if (!cancelled) setEntries(listing.worktrees); },
+        (reason: unknown) => { if (!cancelled) setError(said(reason)); },
+      );
+    }
     fetchDirectories("", false).then((listing) => { if (!cancelled) setHome(listing.home); }, () => undefined);
     return () => { cancelled = true; };
-  }, [mode, workspace.workspace_id, listWorktrees, fetchDirectories]);
+  }, [activeMode, workspace.workspace_id, listWorktrees, fetchDirectories]);
 
   const wasAdding = useRef(false);
   useEffect(() => {
@@ -235,10 +247,10 @@ export function WorktreeDialog({ mode, workspace, machineName, onClose, onOpened
     void run(t("Opening…"), () => openWorktree({ workspace_id: workspace.workspace_id, path: entry.path }));
   };
   const closeFromScrim = (event: MouseEvent<HTMLDivElement>): void => {
-    if (!pending && event.target === event.currentTarget) onClose();
+    if (!busy && event.target === event.currentTarget) onClose();
   };
   const cancelWorktree = (): void => {
-    if (mode === "create") writeWorktreeDraft(draftKey, null);
+    if (activeMode === "create") writeWorktreeDraft(draftKey, null);
     onClose();
   };
   const onKeyDown = (event: ReactKeyboardEvent<HTMLFormElement>): void => {
@@ -252,27 +264,40 @@ export function WorktreeDialog({ mode, workspace, machineName, onClose, onOpened
   };
 
   const locked = pending !== null || made !== null || refreshing;
-  const targetName = `${workspace.label} · ${machineName ?? machineId}`;
+  const machineLabel = machineName ?? machineId;
+  const targetName = `${workspace.label} · ${machineLabel}`;
   const title = adding
     ? t("Install an agent · {name}", { name: targetName })
-    : mode === "create"
+    : activeMode === "create"
       ? t("New worktree · {name}", { name: targetName })
-      : t("Open worktree · {name}", { name: targetName });
+      : activeMode === "cleanup"
+        ? t("Clean up worktrees · {name}", { name: cleanupScope === "pc" ? machineLabel : targetName })
+        : t("Open worktree · {name}", { name: targetName });
   const others = entries?.filter((entry) => entry.open_workspace_id !== workspace.workspace_id) ?? null;
 
   return createPortal(
     <div className="modal-scrim" onMouseDown={closeFromScrim}>
-      <form ref={surface} className="modal worktree-modal" role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} onSubmit={submit} onKeyDown={onKeyDown}>
+      <form ref={surface} className={`modal worktree-modal${activeMode === "cleanup" ? " is-cleanup" : ""}`} role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} onSubmit={submit} onKeyDown={onKeyDown}>
         <header className="modal-header">
           <h2 className="modal-title" id={`${id}-title`} title={title}>{title}</h2>
-          <button type="button" className="icon-button" aria-label={t("Close worktree dialog")} title={t("Close worktree dialog")} disabled={pending !== null} onClick={onClose}>
+          <button type="button" className="icon-button" aria-label={t("Close worktree dialog")} title={t("Close worktree dialog")} disabled={busy} onClick={onClose}>
             <X aria-hidden="true" />
           </button>
         </header>
         {adding ? <div className="modal-body">
           <AddAgentPanel onReady={addedAgent} onOpenTerminal={(paneId) => { if (onOpenPane) onOpenPane(paneId); else onClose(); }} onBack={() => setAdding(false)} />
-        </div> : <><div className="modal-body">
-          {mode === "create" ? (
+        </div> : activeMode === "cleanup" ? (
+          <WorktreeCleanupPanel
+            workspace={workspace}
+            currentWorkspaceId={currentWorkspaceId}
+            home={home}
+            scope={cleanupScope}
+            onScopeChange={setCleanupScope}
+            onBusyChange={setCleanupBusy}
+            onClose={onClose}
+          />
+        ) : <><div className="modal-body">
+          {activeMode === "create" ? (
             <>
               <p className="worktree-lead">{t("A git worktree of this repository, checked out under herdr's worktree folder and opened as a workspace next to this one.")}</p>
               <label className="field">
@@ -324,8 +349,14 @@ export function WorktreeDialog({ mode, workspace, machineName, onClose, onOpened
           {error && <p className="field-hint worktree-error" role="alert">{error}</p>}
         </div>
         <footer className="modal-footer">
-          <button type="button" className="btn btn-ghost" disabled={pending !== null} onClick={cancelWorktree}>{t("Cancel")}</button>
-          {mode === "create" && <button type="submit" className="btn btn-primary" disabled={pending !== null || refreshing || (!made && !branch.trim())}>{t(made ? "Open" : "Create worktree")}</button>}
+          {activeMode === "open" && (
+            <button type="button" className="btn modal-footer-leading" disabled={busy} onClick={() => setActiveMode("cleanup")}>
+              <Trash2 aria-hidden="true" />
+              {t("Clean up worktrees…")}
+            </button>
+          )}
+          <button type="button" className="btn btn-ghost" disabled={busy} onClick={cancelWorktree}>{t("Cancel")}</button>
+          {activeMode === "create" && <button type="submit" className="btn btn-primary" disabled={pending !== null || refreshing || (!made && !branch.trim())}>{t(made ? "Open" : "Create worktree")}</button>}
         </footer></>}
       </form>
     </div>,

@@ -95,6 +95,10 @@ import type {
   PluginActionResult,
   PluginActions,
   PluginActionsResponse,
+  WorktreeCleanupInspection,
+  WorktreeCleanupRequest,
+  WorktreeCleanupResult,
+  WorktreeCleanupSizes,
   WorktreeInventory,
   WorktreeListing,
   WorktreeOpened,
@@ -1438,6 +1442,21 @@ export async function closeWorkspace(workspaceId: string, machineId = "local", c
 export async function removeWorktree(request: RemoveWorktreeRequest, machineId = "local"): Promise<WorktreeRemoved> {
   const response = await sendJson(machinePath(machineId, "worktree/remove"), "POST", request);
   return (await response.json()) as WorktreeRemoved;
+}
+
+export function fetchWorktreeCleanup(query: { workspaceId?: string; all?: boolean }, machineId = "local", signal?: AbortSignal): Promise<WorktreeCleanupInspection> {
+  const params = new URLSearchParams(query.all ? { all: "1" } : { workspace_id: query.workspaceId ?? "" });
+  return getJson<WorktreeCleanupInspection>(`${machinePath(machineId, "worktree/cleanup")}?${params.toString()}`, { cache: "no-store", signal });
+}
+
+export function fetchWorktreeCleanupSizes(query: { workspaceId?: string; all?: boolean }, machineId = "local", signal?: AbortSignal): Promise<WorktreeCleanupSizes> {
+  const params = new URLSearchParams(query.all ? { all: "1" } : { workspace_id: query.workspaceId ?? "" });
+  return getJson<WorktreeCleanupSizes>(`${machinePath(machineId, "worktree/cleanup/sizes")}?${params.toString()}`, { cache: "no-store", signal });
+}
+
+export async function cleanupWorktrees(request: WorktreeCleanupRequest, machineId = "local"): Promise<WorktreeCleanupResult> {
+  const response = await sendJson(machinePath(machineId, "worktree/cleanup"), "POST", request);
+  return (await response.json()) as WorktreeCleanupResult;
 }
 
 export async function fetchPaneCommands(paneId: string, machineId = "local"): Promise<SlashCommand[]> {

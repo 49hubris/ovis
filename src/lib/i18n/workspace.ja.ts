@@ -1,7 +1,8 @@
 /**
  * Japanese for the keys only the workspace files use:
- * components/NewSessionDialog.tsx, components/WorktreeDialog.tsx, components/DirectoryBrowser.tsx,
- * components/RecentFolderChips.tsx, components/SessionHistory.tsx, lib/sessionHistory.ts.
+ * components/NewSessionDialog.tsx, components/WorktreeDialog.tsx, components/WorktreeCleanupPanel.tsx,
+ * components/DirectoryBrowser.tsx, components/RecentFolderChips.tsx, components/SessionHistory.tsx,
+ * lib/sessionHistory.ts.
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const WORKSPACE_JA: Record<string, string> = {
@@ -11,6 +12,7 @@ export const WORKSPACE_JA: Record<string, string> = {
   "Show {n} more": "さらに {n} 件表示",
   "New worktree · {name}": "新しいワークツリー · {name}",
   "Open worktree · {name}": "ワークツリーを開く · {name}",
+  "Clean up worktrees · {name}": "ワークツリーを整理 · {name}",
   "Install an agent · {name}": "エージェントをインストール · {name}",
   "Close worktree dialog": "ワークツリーのダイアログを閉じる",
   "A git worktree of this repository, checked out under herdr's worktree folder and opened as a workspace next to this one.": "ブランチを別の作業フォルダーとして開き、独立して作業します。",
@@ -95,4 +97,36 @@ export const WORKSPACE_JA: Record<string, string> = {
   "It is installed. Waiting for this PC to offer it here…": "インストールしました。このPCでここから選べるようになるのを待っています…",
   "Group": "グループ",
   "Where the Agents list shows it": "エージェント一覧でまとめて表示するグループ",
+  "Cleanup scope": "整理の範囲",
+  "This repository": "このリポジトリ",
+  "All on this PC": "この PC 全体",
+  "Recalculate disk usage": "ディスク使用量を再計算",
+  "Calculating…": "計算中…",
+  "Safe to clean": "すぐに整理可能",
+  "Select all|worktree": "すべて選択",
+  "Clear selection|worktree": "選択を解除",
+  "All cleanable worktrees have been removed.": "整理可能なワークツリーはすべて削除されました。",
+  "Needs review": "確認が必要",
+  "In use · protected": "使用中・保護",
+  "Main checkout": "メインのチェックアウト",
+  "Agent active": "エージェント実行中",
+  "Current workspace": "現在のワークスペース",
+  "{count} uncommitted": "未コミットの変更 {count} 件",
+  "{count} unmerged": "未マージのコミット {count} 件",
+  "Merged|worktree": "マージ済み",
+  "Closed|worktree": "閉じています",
+  "{count} selected": "{count} 件を選択中",
+  "{count} selected · {size}": "{count} 件を選択中 · {size}",
+  "Cleaning up…": "整理中…",
+  "Delete {count}": "{count} 件を削除",
+  "Delete {count} ({size})": "{count} 件を削除 ({size})",
+  "Force delete {count}": "{count} 件を強制削除",
+  "Force delete {count} ({size})": "{count} 件を強制削除 ({size})",
+  "Includes {count} worktree with uncommitted or unmerged changes. Deleting it cannot be undone.": "未コミットの変更または未マージのコミットがあるワークツリー {count} 件が含まれています。削除すると元に戻せません。",
+  "Includes {count} worktrees with uncommitted or unmerged changes. Deleting them cannot be undone.": "未コミットの変更または未マージのコミットがあるワークツリー {count} 件が含まれています。削除すると元に戻せません。",
+  "Also delete merged local branches (git branch -d)": "マージ済みのローカルブランチも削除する (git branch -d)",
+  "Cleaned up {count} worktree ({size} freed).": "ワークツリー {count} 件を整理しました（{size} 確保）。",
+  "Cleaned up {count} worktrees ({size} freed).": "ワークツリー {count} 件を整理しました（{size} 確保）。",
+  "Cleaned up {count} worktree.": "ワークツリー {count} 件を整理しました。",
+  "Cleaned up {count} worktrees.": "ワークツリー {count} 件を整理しました。",
 };

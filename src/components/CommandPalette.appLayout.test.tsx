@@ -159,15 +159,15 @@ describe("the command palette on a PC the Herdr app lays out", () => {
   });
 
   const checkout = (linked: boolean): SessionSnapshot => ({ ...snapshot, workspaces: [{ ...workspace("w1", 1), worktree: { repo_key: "r", repo_name: "r", repo_root: "/r", checkout_path: linked ? "/r-wt" : "/r", is_linked_worktree: linked } }, workspace("w2", 1)] });
-  const workspaceRows = ["New worktree", "Open worktree…", "Earlier sessions…"];
+  const workspaceRows = ["New worktree", "Open worktree…", "Clean up worktrees…", "Earlier sessions…"];
   const answering = () => spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request) => String(input).includes("worktree/list")
     ? Response.json({ error: { code: "not_a_repository", message: "not a repository" } }, { status: 400 })
     : Response.json({ plugins: [] }), globalThis.fetch));
 
-  it("lists New worktree and Open worktree… for a repository's main checkout, where the PC offers worktrees", async () => {
+  it("lists New worktree, Open worktree… and Clean up worktrees… for a repository's main checkout, where the PC offers worktrees", async () => {
     const fetched = answering();
     try {
-      const worktreeRows = ["New worktree", "Open worktree…"];
+      const worktreeRows = ["New worktree", "Open worktree…", "Clean up worktrees…"];
       expect((await rows(TUI, "p1", ">", undefined, checkout(false), true)).filter((row) => worktreeRows.includes(row))).toEqual(worktreeRows);
       for (const listed of [await rows(TUI, "p1", ">", undefined, checkout(true), true), await rows(APP_CORE, "p1", ">", undefined, checkout(false), true), await rows(TUI, "p3", ">", undefined, checkout(false), true)]) {
         expect(listed.filter((row) => worktreeRows.includes(row))).toEqual([]);
@@ -192,7 +192,7 @@ describe("the command palette on a PC the Herdr app lays out", () => {
       ? Response.json({ worktrees: [] })
       : Response.json({ error: { code: "not_a_repository", message: "not a repository" } }, { status: 400 }), globalThis.fetch));
     try {
-      const worktreeRows = ["New worktree", "Open worktree…"];
+      const worktreeRows = ["New worktree", "Open worktree…", "Clean up worktrees…"];
       await rows(TUI, "p1", ">", undefined, snapshot, true);
       await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
       expect(listed().filter((row) => worktreeRows.includes(row))).toEqual(worktreeRows);

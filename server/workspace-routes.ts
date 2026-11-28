@@ -20,6 +20,7 @@ import { PullRequestError, mergeInputOf, mergePullRequest, pullRequestLog, pullR
 import { repoDiffResponse } from "./repo-diff.ts";
 import { repoLogResponse } from "./repo-log.ts";
 import type { ShellAgentLocator } from "./shell-agent.ts";
+import { handleWorktreeCleanupRoute } from "./worktree-cleanup.ts";
 
 async function routeFolder(paneId: string | null, directory: string): Promise<string | Response> {
   if (!paneId && directory === "") return badRequest("missing_directory", "pane_id or directory query parameter is required");
@@ -292,6 +293,11 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
       }
     }
     return jsonResponse({ entries }, 200, wordedHeaders());
+  }
+
+  if (pathname === "/api/worktree/cleanup" || pathname === "/api/worktree/cleanup/sizes") {
+    setRequestRoute(pathname);
+    return handleWorktreeCleanupRoute(request, url, pathname, (seconds) => bunServer.timeout(request, seconds), broadcastAll);
   }
 
   if (pathname === "/api/worktree/remove" || pathname === "/api/worktree/remove-checked") {

@@ -1607,7 +1607,7 @@ try {
     const repoMenu = page.getByRole("menu");
     await repoMenu.waitFor();
     const repoActions = await repoMenu.getByRole("menuitem").allTextContents();
-    assert.deepEqual(repoActions, ["Pin workspace", "New tab with agent…", "Rename workspace", "Earlier sessions…", "Close group", "New worktree", "Open worktree…", "Expand"],
+    assert.deepEqual(repoActions, ["Pin workspace", "New tab with agent…", "Rename workspace", "Earlier sessions…", "Close group", "New worktree", "Open worktree…", "Clean up worktrees…", "Expand"],
       "a folded repository group has native workspace and worktree actions");
     await page.keyboard.press("Escape");
     await repoMenu.waitFor({ state: "detached" });

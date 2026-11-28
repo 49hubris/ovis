@@ -1421,8 +1421,13 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 - The sidebar's row menu (`.row-menu`) is a `.menu` drawn through a portal at fixed coordinates,
   under its `⋯` with right edges aligned, above it when the screen ends first, and over the drawer.
   Both the button and right-click offer the same native workspace actions: Rename workspace,
-  Close workspace/group, New/Open worktree for repository roots, Delete worktree checkout for
-  linked worktrees, and Expand/Collapse for a group. Pane renaming stays in the pane menu. The
+  Close workspace/group, New/Open/Clean up worktrees for repository roots, Delete worktree checkout for
+  linked worktrees, and Expand/Collapse for a group. Worktree cleanup follows Orca and Conductor in
+  pairing disk-usage inspection with batch removal of leftover checkouts, and differs by keeping the
+  pane header clear (entering from the repository row menu, the command palette and Open worktree…)
+  and grouping checkouts into three safety tiers (merged or closed clean checkouts pre-selected,
+  dirty or unmerged checkouts unselected until explicitly forced, and active or main checkouts locked).
+  Pane renaming stays in the pane menu. The
   danger item takes `--status-blocked`. The popover is as tall as its items, up to the room on
   its side of the button (it scrolls only on a screen too short for it). At `<=640px` it is a `.modal` bottom sheet (`.row-sheet`):
   a grip, the row's name and place, 48px rows and a Cancel button; Tab stays among them. A row

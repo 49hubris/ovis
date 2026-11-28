@@ -1,6 +1,6 @@
 import { NO_AGENT_MESSAGE } from "../../shared/submit-outcome.ts";
 import { resolveHerdrKeys } from "../../shared/herdr-keys.ts";
-import type { AgentIntegration, AgentStatus, CommandForm, CommandOutcome, ConversationTurn, DevicePairedEvent, DevicePairedSeenEvent, DevicesRevokedAll, HealthAuth, IntegrationsResponse, Machine, MachineEvent, OmoActivity, OmoTask, PairedDevice, PairingCode, PaneBackgroundAgentDetail, PaneDirection, PaneFindMatch, PaneFindRequest, PaneMoved, PanePlan, PaneResized, PaneSplit, PaneSwapped, PaneZoomed, PendingMessage, PlanStep, PluginActionResult, PluginActions, PluginActionsResponse, PortalStatus, RelayStatus, SecuritySummary, ServerMessage, SessionSnapshot, SlashCommand, TabMoved, TabMovedToWorkspace, UsageReport, WorkspaceCreated, WorkspaceInfo, WorktreeEntry, WorktreeInventory, WorktreeListing, WorktreeOpened, WorktreeRemoved } from "../../shared/protocol.ts";
+import type { AgentIntegration, AgentStatus, CommandForm, CommandOutcome, ConversationTurn, DevicePairedEvent, DevicePairedSeenEvent, DevicesRevokedAll, HealthAuth, IntegrationsResponse, Machine, MachineEvent, OmoActivity, OmoTask, PairedDevice, PairingCode, PaneBackgroundAgentDetail, PaneDirection, PaneFindMatch, PaneFindRequest, PaneMoved, PanePlan, PaneResized, PaneSplit, PaneSwapped, PaneZoomed, PendingMessage, PlanStep, PluginActionResult, PluginActions, PluginActionsResponse, PortalStatus, RelayStatus, SecuritySummary, ServerMessage, SessionSnapshot, SlashCommand, TabMoved, TabMovedToWorkspace, UsageReport, WorkspaceCreated, WorkspaceInfo, WorktreeCleanupInspection, WorktreeCleanupItemOutcome, WorktreeCleanupRepository, WorktreeCleanupResult, WorktreeCleanupSizes, WorktreeEntry, WorktreeInventory, WorktreeListing, WorktreeOpened, WorktreeRemoved } from "../../shared/protocol.ts";
 import type { PushSubscriptionStatus, RepoBranchComparison, RepoDiffFile, RepoDiffFileList, RepoDiffFilePatch, RepoDiffRefs, RepoDiffRepository, RepoDiffScope, SessionHistoryAgent, SessionHistoryResponse, SessionResumeResponse } from "../../shared/protocol.ts";
 import { nextTabLabels, normalizeThemeChange, preferencesConflict, preferencesPutBody, type SharedPreferences } from "../../shared/preferences.ts";
 import type { PullRequestCheckLog, PullRequestView } from "../../shared/pull-request.ts";
@@ -1443,6 +1443,98 @@ async function route(url: URL, method: string, init: RequestInit | undefined, in
       return { workspace_id: workspaceId, error: { status: answer.status, code: refused.error.code, message: refused.error.message } };
     }));
     return json({ entries } satisfies WorktreeInventory);
+  }
+
+  if (path === "/api/worktree/cleanup" || path === "/api/worktree/cleanup/sizes") {
+    if (path === "/api/worktree/cleanup" && method === "POST") {
+      const body = await bodyOf(init, input);
+      const targets = body["targets"];
+      if (!Array.isArray(targets) || targets.length === 0) return error("missing_targets", "targets must be a non-empty array", 400);
+      const deleteMerged = body["delete_merged_branches"] === true;
+      const outcomes: WorktreeCleanupItemOutcome[] = [];
+      let changed = false;
+      for (const raw of targets) {
+        if (typeof raw !== "object" || raw === null) return error("invalid_target", "each target must be an object", 400);
+        const target = raw as Record<string, unknown>;
+        const wsId = typeof target["workspace_id"] === "string" ? target["workspace_id"] : "";
+        const targetPath = typeof target["path"] === "string" ? target["path"] : "";
+        const force = target["force"] === true;
+        if (!wsId || !targetPath.startsWith("/")) return error("invalid_target", "workspace_id and absolute path are required", 400);
+        const ws = snapshot().workspaces.find((candidate) => candidate.workspace_id === wsId);
+        const repo = ws?.worktree ? repositories.get(ws.worktree.repo_key) : undefined;
+        const entry = repo?.checkouts.find((checkout) => checkout.path === targetPath);
+        if (!repo || !entry) { outcomes.push({ path: targetPath, ok: false, error: { code: "worktree_not_found", message: "no such checkout" } }); continue; }
+        if (!entry.is_linked_worktree) { outcomes.push({ path: targetPath, ok: false, error: { code: "not_linked_worktree", message: "the repository's main checkout cannot be removed" } }); continue; }
+        const openWs = snapshot().workspaces.find((candidate) => candidate.worktree?.repo_key === repo.repoKey && candidate.worktree.checkout_path === entry.path);
+        const busy = openWs ? snapshot().panes.some((pane) => pane.workspace_id === openWs.workspace_id && (pane.agent_status === "working" || pane.agent_status === "blocked")) : false;
+        if (busy) { outcomes.push({ path: targetPath, ok: false, error: { code: "worktree_in_use", message: "an agent is currently active in this worktree" } }); continue; }
+        repo.checkouts = repo.checkouts.filter((checkout) => checkout.path !== targetPath);
+        if (openWs) closeDemoWorkspaces(new Set([openWs.workspace_id]));
+        let branchDeleted: boolean | undefined;
+        if (deleteMerged && entry.branch) {
+          const usedElsewhere = repo.checkouts.some((checkout) => checkout.branch === entry.branch);
+          if (!usedElsewhere) { repo.branches.delete(entry.branch); branchDeleted = true; }
+          else branchDeleted = false;
+        }
+        changed = true;
+        outcomes.push({ path: targetPath, ok: true, ...(entry.is_prunable ? { pruned: true } : {}), ...(force ? { forced: true } : {}), ...(branchDeleted === undefined ? {} : { branch_deleted: branchDeleted }) });
+      }
+      if (changed) structureChanged();
+      return json({ outcomes } satisfies WorktreeCleanupResult);
+    }
+    if (method !== "GET") return error("method_not_allowed", path === "/api/worktree/cleanup" ? "use GET or POST" : "use GET", 400);
+    const workspaceId = (query.get("workspace_id") ?? "").trim();
+    const all = query.get("all") === "1";
+    if (!workspaceId && !all) return error("missing_workspace_id", "workspace_id or all=1 is required", 400);
+    const repoEntries: Array<{ repo: DemoRepository; sourceWorkspaceId: string }> = [];
+    if (all) {
+      const seen = new Set<string>();
+      for (const ws of snapshot().workspaces) {
+        if (!ws.worktree || seen.has(ws.worktree.repo_key)) continue;
+        const repo = repositories.get(ws.worktree.repo_key);
+        if (!repo) continue;
+        seen.add(ws.worktree.repo_key);
+        const mainWs = snapshot().workspaces.find((candidate) => candidate.worktree?.repo_key === repo.repoKey && !candidate.worktree.is_linked_worktree) ?? ws;
+        repoEntries.push({ repo, sourceWorkspaceId: mainWs.workspace_id });
+      }
+    } else {
+      const ws = snapshot().workspaces.find((candidate) => candidate.workspace_id === workspaceId);
+      if (!ws) return error("workspace_not_found", "no such workspace", 404);
+      const repo = ws.worktree ? repositories.get(ws.worktree.repo_key) : undefined;
+      if (!ws.worktree || !repo) return error("not_git_repository", "the workspace is not in a repository", 404);
+      repoEntries.push({ repo, sourceWorkspaceId: ws.workspace_id });
+    }
+    if (path === "/api/worktree/cleanup/sizes") {
+      const sizes: Record<string, number | null> = {};
+      for (const { repo } of repoEntries) {
+        for (const [idx, checkout] of repo.checkouts.entries()) {
+          sizes[checkout.path] = checkout.is_prunable ? 0 : (checkout.is_linked_worktree ? (380 + idx * 94) : 1120) * 1024 * 1024;
+        }
+      }
+      return json({ sizes } satisfies WorktreeCleanupSizes);
+    }
+    const inspected: WorktreeCleanupRepository[] = repoEntries.map(({ repo, sourceWorkspaceId }) => ({
+      repo_key: repo.repoKey,
+      repo_name: repo.repoName,
+      repo_root: repo.repoRoot,
+      source_workspace_id: sourceWorkspaceId,
+      default_branch: "main",
+      worktrees: repo.checkouts.map((checkout) => {
+        const openWs = snapshot().workspaces.find((candidate) => candidate.worktree?.repo_key === repo.repoKey && candidate.worktree.checkout_path === checkout.path);
+        const activeAgents = openWs ? snapshot().panes.filter((pane) => pane.workspace_id === openWs.workspace_id && (pane.agent_status === "working" || pane.agent_status === "blocked")).length : 0;
+        return {
+          ...checkout,
+          open_workspace_id: openWs?.workspace_id ?? null,
+          dirty_files: 0,
+          unmerged_commits: 0,
+          merged: checkout.is_linked_worktree && !checkout.is_prunable && openWs === undefined,
+          upstream_gone: checkout.is_linked_worktree && openWs === undefined,
+          last_commit_at: ago(45),
+          active_agents: activeAgents,
+        };
+      }),
+    }));
+    return json({ repositories: inspected } satisfies WorktreeCleanupInspection);
   }
 
   if (path === "/api/worktree/list" || path === "/api/worktree/create" || path === "/api/worktree/open" || path === "/api/worktree/remove") {

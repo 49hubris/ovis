@@ -523,6 +523,7 @@ const BASE: Record<string, string> = {
   "New tab with agent…": "에이전트로 새 탭…",
   "New worktree": "새 워크트리",
   "Open worktree…": "워크트리 열기…",
+  "Clean up worktrees…": "워크트리 정리…",
   "Earlier sessions…": "이전 세션…",
   "Rename tab": "탭 이름 바꾸기",
   "Zoom pane": "패널 확대",

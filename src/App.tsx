@@ -723,7 +723,8 @@ export function App() {
         const machine = machinesRef.current.find((candidate) => candidate.id === found?.machineId);
         if (!found || machine?.state !== "connected" || !worktreesStartHere(found.machineId, found.workspace, machine.snapshot?.herdr_lifetime)) return;
         setDrawerOpen(false);
-        setWorktreeFor({ machineId: found.machineId, machineName: machine.name, workspace: found.workspace, mode });
+        const currentWs = machine.snapshot?.panes.find((pane) => pane.pane_id === selectionRef.current.paneId)?.workspace_id ?? null;
+        setWorktreeFor({ machineId: found.machineId, machineName: machine.name, workspace: found.workspace, mode, currentWorkspaceId: currentWs });
       },
       openPalette,
       agentStarted: (machineId, paneId) => lenses.startedAgent(lensOwner(machineId, paneId), window.matchMedia?.("(pointer: coarse)").matches === true),

@@ -89,7 +89,7 @@ describe("the sidebar on a PC the Herdr app lays out", () => {
 
   it("offers a TUI PC's rows their rename, worktree and delete items", async () => {
     await draw(roster([workspace("root", worktree(false)), workspace("child", worktree(true))]), TUI);
-    expect(await menuOf("root")).toEqual(["pin-workspace", "rename-workspace", "session-history", "close", "new-worktree", "open-worktree", "fold"]);
+    expect(await menuOf("root")).toEqual(["pin-workspace", "rename-workspace", "session-history", "close", "new-worktree", "open-worktree", "clean-up-worktrees", "fold"]);
     expect(await menuOf("child")).toEqual(["pin-workspace", "rename-workspace", "session-history", "close", "delete-worktree"]);
   });
 
@@ -97,7 +97,7 @@ describe("the sidebar on a PC the Herdr app lays out", () => {
     page.window.localStorage.setItem("ovis:settings", JSON.stringify({ agentLocks: true, lockedAgents: ["local:child:p"] }));
     setSidebarPins(["local:child:p"]);
     await draw(roster([workspace("root", worktree(false)), workspace("child", worktree(true)), workspace("other")]), TUI);
-    expect(await menuOf("root")).toEqual(["pin-workspace", "rename-workspace", "session-history", "new-worktree", "open-worktree", "fold"]);
+    expect(await menuOf("root")).toEqual(["pin-workspace", "rename-workspace", "session-history", "new-worktree", "open-worktree", "clean-up-worktrees", "fold"]);
     expect(await menuOf("child")).toEqual(["pin-workspace", "rename-workspace", "session-history"]);
     expect(await menuOf("other")).toContain("close");
   });
@@ -173,7 +173,7 @@ describe("the sidebar on a PC the Herdr app lays out", () => {
 
   it("offers a core PC's rows their rename and worktree items where Ovis keeps its layout", async () => {
     await draw(roster([workspace("root", worktree(false)), workspace("child", worktree(true))]), OVIS_CORE);
-    expect(await menuOf("root")).toEqual(["pin-workspace", "rename-workspace", "session-history", "close", "new-worktree", "open-worktree", "fold"]);
+    expect(await menuOf("root")).toEqual(["pin-workspace", "rename-workspace", "session-history", "close", "new-worktree", "open-worktree", "clean-up-worktrees", "fold"]);
     expect(await menuOf("child")).toEqual(["pin-workspace", "rename-workspace", "session-history", "close", "delete-worktree"]);
   });
 

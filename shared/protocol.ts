@@ -554,6 +554,14 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Pair
  *         refused without force: dirty_worktree_requires_force; a herdr-core server refuses a checkout other
  *         than the confirmed path and git identity: worktree_target_changed; 400 invalid_expected_checkout,
  *         invalid_expected_git_id when they are not an absolute path and a non-empty string)
+ *  GET    /api/worktree/cleanup?workspace_id=|all=1 -> WorktreeCleanupInspection
+ *         (inspects one repository's checkouts, or every open repository's on this PC when all=1, with read-only
+ *         git cleanliness, merge status and active agent counts; 400 missing_workspace_id, 403 read_only for watch)
+ *  GET    /api/worktree/cleanup/sizes?workspace_id=|all=1 -> WorktreeCleanupSizes
+ *         (measures disk bytes for each checkout listed for that workspace or PC; 400 missing_workspace_id, 403 read_only)
+ *  POST   /api/worktree/cleanup { targets: [{ workspace_id, path, force?, expected_git_id? }], delete_merged_branches? }
+ *         -> WorktreeCleanupResult (removes multiple linked worktrees, closing open idle workspaces via worktree.remove,
+ *         pruning missing checkouts, and optionally deleting merged local branches with `git branch -d`)
  *  POST   /api/auth        { token }     -> 204 + Set-Cookie ovis_token (401 invalid_token on mismatch)
  *  DELETE /api/auth                      -> 204, clears the token and the device cookies
  *  GET    /api/devices                   -> { devices: PairedDevice[] } (the paired devices, then the account-joined ones
@@ -1004,7 +1012,7 @@ export type { AgentKind } from "./agents.ts";
 
 export type { AgentIntegration, IntegrationsResponse } from "./integrations.ts";
 
-export type { CreateWorkspaceRequest, MoveTabRequest, TabMoved, MoveTabToWorkspaceRequest, TabMovedToWorkspace, CreateTabRequest, CreateWorktreeRequest, OpenWorktreeRequest, WorktreeOpened, RemoveWorktreeRequest, WorktreeRemoved, WorktreeEntry, WorktreeListing, WorktreeInventory, WorktreeInventoryEntry, WorkspaceCreated, TabCreated } from "./workspace-lifecycle.ts";
+export type { CreateWorkspaceRequest, MoveTabRequest, TabMoved, MoveTabToWorkspaceRequest, TabMovedToWorkspace, CreateTabRequest, CreateWorktreeRequest, OpenWorktreeRequest, WorktreeOpened, RemoveWorktreeRequest, WorktreeRemoved, WorktreeEntry, WorktreeListing, WorktreeInventory, WorktreeInventoryEntry, WorktreeCleanupEntry, WorktreeCleanupRepository, WorktreeCleanupInspection, WorktreeCleanupSizes, WorktreeCleanupTarget, WorktreeCleanupRequest, WorktreeCleanupItemOutcome, WorktreeCleanupResult, WorkspaceCreated, TabCreated } from "./workspace-lifecycle.ts";
 
 /** POST /api/agent/rename: the live name of the agent in the pane; null clears it. */
 export interface AgentRenameRequest {

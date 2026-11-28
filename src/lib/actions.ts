@@ -30,7 +30,7 @@ export interface AppActions {
   openTerminalTab: (target?: { machineId: string; workspaceId: string }) => Promise<void>;
   moveTabToWorkspace: (target: { machineId: string; tabId: string; workspaceId: string; notice?: boolean }) => Promise<void>;
   openSessionHistory: (target?: { machineId: string; workspaceId: string; agent?: string | null; scope?: "pane" | "workspace"; paneId?: string }) => void;
-  openWorktree?: (mode: "create" | "open") => void;
+  openWorktree?: (mode: "create" | "open" | "cleanup") => void;
   openPalette: (query?: string) => void;
   agentStarted: (machineId: string, paneId: string) => void;
   openFind: () => void;

@@ -134,6 +134,76 @@ export interface WorktreeInventory {
   entries: WorktreeInventoryEntry[];
 }
 
+/** The most checkouts one POST /api/worktree/cleanup may ask to remove at once. */
+export const MAX_CLEANUP_TARGETS = 64;
+
+/** One checkout of a repository annotated with git cleanliness, merge status and live agent count for cleanup. */
+export interface WorktreeCleanupEntry extends WorktreeEntry {
+  /** identity of the checkout's git directory when read on this PC */
+  git_id?: string | null;
+  /** modified, staged or untracked files in `git status --porcelain` */
+  dirty_files: number;
+  /** commits on HEAD not yet in the repository's default branch (0 when merged or at base) */
+  unmerged_commits: number;
+  /** true when HEAD's changes landed in the default branch or its upstream was deleted after push */
+  merged: boolean;
+  /** true when the branch's upstream remote-tracking ref is gone (`[gone]`) */
+  upstream_gone: boolean;
+  /** committer ISO timestamp of HEAD in this checkout, or null */
+  last_commit_at: string | null;
+  /** panes in `open_workspace_id` currently working, blocked, or waiting on background work */
+  active_agents: number;
+}
+
+/** One repository's checkouts in GET /api/worktree/cleanup. */
+export interface WorktreeCleanupRepository {
+  repo_key: string;
+  repo_name: string;
+  repo_root: string;
+  source_workspace_id: string;
+  default_branch: string | null;
+  worktrees: WorktreeCleanupEntry[];
+}
+
+/** GET /api/worktree/cleanup: one repository (`?workspace_id=`) or every open repository on this PC (`?all=1`). */
+export interface WorktreeCleanupInspection {
+  repositories: WorktreeCleanupRepository[];
+}
+
+/** GET /api/worktree/cleanup/sizes: disk usage in bytes per checkout path (null when unreadable). */
+export interface WorktreeCleanupSizes {
+  sizes: Record<string, number | null>;
+}
+
+/** One linked worktree checkout to remove in POST /api/worktree/cleanup. */
+export interface WorktreeCleanupTarget {
+  workspace_id: string;
+  path: string;
+  force?: boolean;
+  expected_git_id?: string | null;
+}
+
+/** POST /api/worktree/cleanup: remove multiple linked worktree checkouts (and optionally their merged local branches). */
+export interface WorktreeCleanupRequest {
+  targets: WorktreeCleanupTarget[];
+  delete_merged_branches?: boolean;
+}
+
+/** Result for one checkout in POST /api/worktree/cleanup. */
+export interface WorktreeCleanupItemOutcome {
+  path: string;
+  ok: boolean;
+  pruned?: boolean;
+  forced?: boolean;
+  branch_deleted?: boolean;
+  error?: { code: string; message: string };
+}
+
+/** POST /api/worktree/cleanup response. */
+export interface WorktreeCleanupResult {
+  outcomes: WorktreeCleanupItemOutcome[];
+}
+
 /** POST /api/workspace/create: the workspace herdr made and the pane the agent (if any) runs in. */
 export interface WorkspaceCreated {
   workspace_id: string;
