@@ -2233,7 +2233,10 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           const view = touchView;
           let left = touchPixels;
           const route = touchScrollRoute();
-          const stopVelocity = touchStepPixels(route) / TOUCH_GLIDE_STEP_INTERVAL_MS;
+          // a one-row step's slow tail is a string of isolated one-row jumps, so that glide stops
+          // early; herdr's three-row step keeps its whole glide and its last half step
+          const oneRow = route === "local" || route === "app-wheel";
+          const stopVelocity = oneRow ? touchStepPixels(route) / TOUCH_GLIDE_STEP_INTERVAL_MS : undefined;
           let glided = false;
           // the glide belongs to the pane and attach the touch began on: a switch, a lost attach or a
           // role change, even one before the lift, stops it, as they drop the swipe's queued reports
@@ -2260,7 +2263,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
             delete host.dataset.touchFling;
             // Round the finger's release as before, but do not tack one late report on
             // to a completed glide: terminal motion can only land on discrete steps.
-            if (current() && route === touchScrollRoute() && !glided) sendTouchWheels(finalStep(left, touchStepPixels(route)));
+            if (current() && route === touchScrollRoute() && !(oneRow && glided)) sendTouchWheels(finalStep(left, touchStepPixels(route)));
           }, stopVelocity);
         }
         touchPixels = 0;

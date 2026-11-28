@@ -136,7 +136,7 @@ await withDemoBrowser({ tempPrefix: "codex-drag-demo-", afterTransport: `\n<scri
       await page.locator(".pane-frame.is-current .ghostty-row", { hasText: "TRANSCRIPT-OFFSET-1" }).first().waitFor();
       assert.equal(await reports(), 1);
       await cdp.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
-      if (oneRow) {
+      {
         await page.evaluate(({ x, y, rowHeight }) => {
           const target = document.elementFromPoint(x, y)!;
           const now = performance.now();
@@ -162,7 +162,10 @@ await withDemoBrowser({ tempPrefix: "codex-drag-demo-", afterTransport: `\n<scri
           send("touchend", y + rowHeight * 4, now);
         }, { x, y, rowHeight: row.height });
         await page.waitForFunction(() => window.dragFixture.glideFinished === true, undefined, { timeout: 5000 });
-        assert.ok(await reports() > 5, `${kind}: a flick still coasts after the finger lifts`);
+        if (oneRow) assert.ok(await reports() > 5, `${kind}: a flick still coasts after the finger lifts`);
+        // A flick of 4 rows in 80 ms glides about 25 rows: about 8 three-row reports on herdr's step,
+        // where the one-row early stop would leave about 3
+        else assert.ok(await reports() >= 8, `${kind}: herdr's three-row step keeps its whole glide (${name}), got ${await reports()}`);
       }
       console.log(`PASS ${kind}: ${name} uses the ${oneRow ? "one" : "three"}-row wheel report step`);
       if (pane === panes.web && kind === "core") {
