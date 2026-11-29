@@ -306,8 +306,8 @@ export class BrowserTabs {
       // put in as it is, not resized (a page the agent works on gets no resize event from a picture), unless it was
       // left with no room to draw in (hidden while its window had none). The first frame it has there may still be the
       // one from when it was last drawn, so the picture is the frame after it.
-      const { width, height } = tab.view.getBounds();
-      if (width < MIN_PICTURED || height < MIN_PICTURED) tab.view.setBounds({ x: 0, y: 0, ...DESKTOP_SIZE });
+      const placed = tab.view.getBounds();
+      if (placed.width < MIN_PICTURED || placed.height < MIN_PICTURED) tab.view.setBounds({ x: 0, y: 0, ...DESKTOP_SIZE });
       // two animation frames in the page (in a world of its own, which the page never sees) mean a frame drawn since it
       // came on the stage; a page that does not answer in time is taken from the second frame it has, as below
       const painted = await settledWithin(tab.view.webContents.executeJavaScriptInIsolatedWorld(PICTURE_WORLD, [{ code: "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))" }]));

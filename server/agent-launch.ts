@@ -340,10 +340,11 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
       // free one: the refused one picks again. It also refuses a pane whose shell is not up
       // yet (`agent_pane_busy`, herdr 0.9.3), which a pane made a moment ago can be.
       const shellDeadline = Date.now() + 10_000;
-      // an agent that did not start takes no token with it: the one issued for this launch goes
+      // an agent that did not start takes no token with it: the one issued for this launch goes, not another pane's
+      // issued while this one waited
       const takeBack = () => {
         const host = browserTools?.builtIn;
-        if (host) for (const key of builtInGrantedAt.keys()) if (!issuedBefore.has(key)) dropBuiltInKey(host, key);
+        if (host) for (const { key, pane } of builtInOwners(host.tokensDir)) if (pane === paneId && !issuedBefore.has(key)) dropBuiltInKey(host, key);
       };
       for (let attempt = 1; ; ) {
         try {

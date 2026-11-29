@@ -140,4 +140,28 @@ describe("the built-in browser as an agent's browser tool", () => {
     expect(readdirSync(tokensDir).filter((name) => name.endsWith(".pane")).map((name) => readFileSync(join(tokensDir, name), "utf8"))).toEqual(["other"]);
     expect(existsSync(other)).toBe(true);
   });
+
+  it("keeps a token another pane was given while a launch that then failed was waiting", async () => {
+    host(true);
+    let asked!: () => void;
+    const waiting = new Promise<void>((done) => { asked = done; });
+    let answer!: () => void;
+    const answered = new Promise<void>((done) => { answer = done; });
+    const start = spyOn(herdr, "agentStart").mockImplementation(async () => {
+      asked();
+      await answered;
+      throw new herdr.HerdrError("agent_start_failed", "no");
+    });
+    let meanwhile = "";
+    try {
+      const launching = agentLaunch("p5", { kind: "claude", name: "claude-p5", args: [] }, undefined, undefined, { platform: "linux" });
+      await waiting;
+      meanwhile = tokenOf(withBrowserTool("claude", [], "linux", "other")!);
+      answer();
+      expect((await launching).agent_started).toBe(false);
+    } finally {
+      start.mockRestore();
+    }
+    expect(existsSync(meanwhile)).toBe(true);
+  });
 });

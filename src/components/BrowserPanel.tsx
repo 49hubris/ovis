@@ -33,6 +33,10 @@ export function BrowserPanel({ tab, onOpened, onClose, panelStart, covered = fal
 
   // while the tab steps aside, the page shows it as it was, not a blank
   const [still, setStill] = useState<{ id: number; picture: string } | null>(null);
+  // what the panel goes to next, read by the cleanup below: a tab stepping aside stays where it is until its picture is
+  // taken (freeze() pictures the shown tab, then hides it), so its cleanup must not hide it first
+  const next = useRef({ id, aside });
+  next.current = { id, aside };
   useLayoutEffect(() => {
     const place = body.current;
     if (id !== null && aside && place !== null) {
@@ -56,17 +60,21 @@ export function BrowserPanel({ tab, onOpened, onClose, panelStart, covered = fal
     return () => {
       resized.disconnect();
       window.removeEventListener("resize", show);
-      hideBrowserTab();
+      if (!(next.current.aside && next.current.id === id)) hideBrowserTab();
     };
   }, [id, aside]);
 
   // an agent's tab the person holds goes back to the agent when they leave it (the view closed, another tab shown, the
   // panel gone): an agent never waits on a tab nobody is looking at
-  const holding = useRef(false);
-  holding.current = tab?.profile === "agent" && tab.held;
+  // kept per tab: when another tab is shown, this render already has the new tab, and the left one's cleanup reads its own
+  const holding = useRef(new Map<number, boolean>());
+  if (tab !== null) holding.current.set(tab.id, tab.profile === "agent" && tab.held);
   useEffect(() => {
     if (id === null) return;
-    return () => { if (holding.current) holdBrowserTab(id, false); };
+    return () => {
+      if (holding.current.get(id)) holdBrowserTab(id, false);
+      holding.current.delete(id);
+    };
   }, [id]);
 
   // which address form an answer from main belongs to: a new tab's form left (closed, or another tab shown) drops its answer
