@@ -2,7 +2,8 @@
 //! hc's stream bytes in, the bytes and frames to send out. The gateway (gateway.rs) carries them.
 
 use super::core::{AUTOMATIC_INPUT, CREDIT, DATA, FACTS, FOCUS, RESIZE};
-use super::sequences::{sequence_after, take_replies, utf8_pending, CursorMode, Display, PaintEnd, Sequence, ASK_DISPLAY, CLEAR_HISTORY, FOCUS_OFF, FOCUS_ON};
+use super::utf8::Utf8;
+use super::sequences::{sequence_after, take_replies, CursorMode, Display, PaintEnd, Sequence, ASK_DISPLAY, CLEAR_HISTORY, FOCUS_OFF, FOCUS_ON};
 
 #[derive(Debug, PartialEq)]
 pub enum Action {
@@ -19,7 +20,7 @@ pub struct Session {
     automatic_input: bool,
     first: bool,
     sequence: Sequence,
-    utf8: u8,
+    utf8: Utf8,
     cursor: CursorMode,
     paint: PaintEnd,
     /// an ask that came while hc's stream stood inside a sequence (whether it turns focus reports on), made once it ends
@@ -28,7 +29,13 @@ pub struct Session {
     sent_display: String,
     /// bytes this side added to what hc sent: the browser acknowledges them too, hc never sent them
     unbilled: u64,
+    /// hc's bytes sent to the browser and not acknowledged yet: no ack credits hc for more
+    unacknowledged: u64,
 }
+
+/// The browser acknowledged more than it was sent and had not acknowledged yet: its flow control is broken.
+#[derive(Debug, PartialEq)]
+pub struct Overacknowledged;
 
 impl Session {
     pub fn new(observe: bool) -> Self {
@@ -37,13 +44,14 @@ impl Session {
             automatic_input: false,
             first: true,
             sequence: Sequence::Ground,
-            utf8: 0,
+            utf8: Utf8::BETWEEN,
             cursor: CursorMode::new(),
             paint: PaintEnd::new(),
             ask_waiting: None,
             display: Display::default(),
             sent_display: "{}".into(),
             unbilled: 0,
+            unacknowledged: 0,
         }
     }
 
@@ -58,8 +66,9 @@ impl Session {
     pub fn output(&mut self, payload: &[u8]) -> Vec<Action> {
         self.cursor.track(payload);
         self.sequence = sequence_after(self.sequence, payload);
-        self.utf8 = utf8_pending(self.utf8, payload);
+        self.utf8 = self.utf8.after(payload);
         let painted = self.paint.feed(payload);
+        self.unacknowledged += payload.len() as u64;
         let mut bytes = Vec::with_capacity(payload.len() + CLEAR_HISTORY.len());
         if self.first {
             self.first = false;
@@ -127,12 +136,19 @@ impl Session {
         (!self.observe).then_some(Action::Core(RESIZE, grid))
     }
 
-    /// The browser wrote `bytes` of what it received: hc's share of them goes back as credit.
-    pub fn ack(&mut self, bytes: u64) -> Option<Action> {
+    /// The browser wrote `bytes` of what it received: hc's share of them goes back as credit. An ack of more than is
+    /// outstanding is refused, so no ack mints credit hc never spent.
+    pub fn ack(&mut self, bytes: u64) -> Result<Option<Action>, Overacknowledged> {
+        if bytes > self.unbilled + self.unacknowledged {
+            return Err(Overacknowledged);
+        }
         let ours = bytes.min(self.unbilled);
         self.unbilled -= ours;
-        let credit = u32::try_from(bytes - ours).unwrap_or(u32::MAX);
-        (credit > 0).then(|| Action::Core(CREDIT, credit.to_le_bytes().to_vec()))
+        let theirs = bytes - ours;
+        self.unacknowledged -= theirs;
+        // at most hc's window (256 KiB) is ever outstanding
+        let credit = u32::try_from(theirs).unwrap_or(u32::MAX);
+        Ok((credit > 0).then(|| Action::Core(CREDIT, credit.to_le_bytes().to_vec())))
     }
 
     pub fn observing(&self) -> bool {
@@ -140,7 +156,7 @@ impl Session {
     }
 
     fn between_sequences(&self) -> bool {
-        self.sequence == Sequence::Ground && self.utf8 == 0
+        self.sequence == Sequence::Ground && self.utf8.between()
     }
 
     fn ask(&mut self, focus_on: bool) -> Option<Action> {

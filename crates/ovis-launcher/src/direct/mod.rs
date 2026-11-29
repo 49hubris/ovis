@@ -9,6 +9,7 @@ mod gateway;
 mod proxy;
 mod sequences;
 mod ticket;
+mod utf8;
 
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;

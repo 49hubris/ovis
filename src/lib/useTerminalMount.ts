@@ -1346,6 +1346,23 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         }, false, acknowledge, { pane: owner, generation, lifetime });
       };
       const offDirectOutput = socket.onDirectOutput((owner, data, acknowledge) => takeOutput({ owner, data, replay: false, acknowledge }));
+      // typing the server (or a lost direct socket) never confirmed may not have reached the pane: held for review ahead
+      // of anything typed since, never in a draft while a masked prompt is on screen (#2587)
+      const holdUnconfirmed = (): void => {
+        const current = paneRef.current;
+        const lost = current === null ? [] : socket.takeUnconfirmedInput(current);
+        // a key sent as a password that the server never confirmed may not have arrived: said, as nothing of it is kept
+        if (current !== null && socket.takeUnconfirmedSecrets(current) > 0) {
+          const t = tRef.current;
+          setInputError(t("A key may not have reached the terminal: the connection ended before it was confirmed."));
+        }
+        if (current !== null && secretRef.current === null && !draftIsEmpty(holdBefore(lost, EMPTY_DRAFT))) {
+          const samePane = draftPaneRef.current === current;
+          draftPaneRef.current = current;
+          setDraft((prev) => holdBefore(lost, samePane ? prev : EMPTY_DRAFT));
+          draftHeldForRef.current = current;
+        }
+      };
       const off = session.on((message, sent) => {
         onServerMessageRef.current?.(message);
         if (rereadHerdrUi) {
@@ -1376,6 +1393,8 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           setChatInvalidation((current) => current + 1);
         }
         noteInputReady();
+        // a direct socket lost with this connection still up: its pane takes input again once a new one painted
+        if (message.type === "input-ready" && message.pane_id === paneRef.current && message.ready !== false) holdUnconfirmed();
         // the attach an idle pane started for typing will not take it (held, stalled, failed, ended): the typing is
         // held as typing offline is, and never goes by itself when a later attach takes input
         if (resumeInput !== null && (message.type === "pty-exit" || message.type === "error")
@@ -1564,21 +1583,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         modifyOtherKeysRef.current = 0;
         // typing that waited for an idle pane's new attach is held for review, never sent after the reconnect
         failResume();
-        // typing the server never confirmed may not have reached the pane: held for review ahead of
-        // anything typed since, never in a draft while a masked prompt is on screen (#2587)
-        const current = paneRef.current;
-        const lost = current === null ? [] : socket.takeUnconfirmedInput(current);
-        // a key sent as a password that the server never confirmed may not have arrived: said, as nothing of it is kept
-        if (current !== null && socket.takeUnconfirmedSecrets(current) > 0) {
-          const t = tRef.current;
-          setInputError(t("A key may not have reached the terminal: the connection ended before it was confirmed."));
-        }
-        if (current !== null && secretRef.current === null && !draftIsEmpty(holdBefore(lost, EMPTY_DRAFT))) {
-          const samePane = draftPaneRef.current === current;
-          draftPaneRef.current = current;
-          setDraft((prev) => holdBefore(lost, samePane ? prev : EMPTY_DRAFT));
-          draftHeldForRef.current = current;
-        }
+        holdUnconfirmed();
       });
       session.connect();
 

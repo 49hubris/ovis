@@ -17,15 +17,6 @@ fn sequence_state_follows_escapes_csi_and_strings_across_chunks() {
 }
 
 #[test]
-fn utf8_pending_counts_a_character_cut_at_the_end() {
-    assert_eq!(utf8_pending(0, "가".as_bytes()), 0);
-    assert_eq!(utf8_pending(0, &"가".as_bytes()[..1]), 2);
-    assert_eq!(utf8_pending(2, &"가".as_bytes()[1..2]), 1);
-    assert_eq!(utf8_pending(1, &"가".as_bytes()[2..]), 0);
-    assert_eq!(utf8_pending(0, b"ok\xf0\x9f"), 2);
-}
-
-#[test]
 fn cursor_mode_follows_decckm_and_its_resets() {
     let mut mode = CursorMode::new();
     mode.track(b"\x1b[?1h");

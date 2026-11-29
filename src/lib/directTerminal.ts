@@ -15,8 +15,11 @@ export interface DirectTerminalEvents {
   paintEnd(): void;
   geometry(cols: number, rows: number): void;
   exit(code: number | null): void;
-  /** no ticket, or a socket that failed before its first byte: the pane streams over /ws */
-  unavailable(): void;
+  /**
+   * no ticket, or a socket that failed before its first byte: the pane streams over /ws. `refused`: the PC answered
+   * 409 (`direct_unavailable`), which no later attach of the pane changes; anything else may pass.
+   */
+  unavailable(refused: boolean): void;
   /** the socket closed after its first byte (a lost network, say): whether to open another is the owner's call */
   lost(): void;
 }
@@ -71,25 +74,27 @@ export class DirectTerminal {
     tell();
   }
 
-  private async ticket(): Promise<string | null> {
+  private async ticket(): Promise<{ url: string } | { refused: boolean }> {
     try {
       const response = await apiFetch(DIRECT_TERMINAL_PATH, {
         method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ pane_id: this.target.paneId, observe: this.target.observe }),
       });
-      if (!response.ok) return null;
+      // the endpoint's one 409 is direct_unavailable: this pane does not stream from this PC's gateway
+      if (response.status === 409) return { refused: true };
+      if (!response.ok) return { refused: false };
       const body: unknown = await response.json();
-      return typeof body === "object" && body !== null && "url" in body && typeof body.url === "string" ? body.url : null;
+      return typeof body === "object" && body !== null && "url" in body && typeof body.url === "string" ? { url: body.url } : { refused: false };
     } catch {
-      return null;
+      return { refused: false };
     }
   }
 
   private async open(): Promise<void> {
-    const url = await this.ticket();
+    const ticket = await this.ticket();
     if (this.ended) return;
-    if (url === null) return this.end(() => this.events.unavailable());
-    const address = new URL(url, window.location.href);
+    if ("refused" in ticket) return this.end(() => this.events.unavailable(ticket.refused));
+    const address = new URL(ticket.url, window.location.href);
     address.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     address.searchParams.set("cols", String(this.target.grid.cols));
     address.searchParams.set("rows", String(this.target.grid.rows));
@@ -124,7 +129,7 @@ export class DirectTerminal {
         return;
       }
       if (event.code === TERMINAL_GONE) this.end(() => this.events.exit(null));
-      else if (!received) this.end(() => this.events.unavailable());
+      else if (!received) this.end(() => this.events.unavailable(false));
       else this.end(() => this.events.lost());
     });
     socket.addEventListener("error", () => { socket.close(); });

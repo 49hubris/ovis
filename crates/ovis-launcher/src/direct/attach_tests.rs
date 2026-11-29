@@ -87,7 +87,28 @@ fn acknowledged_bytes_this_side_added_are_not_credited() {
     let mut session = Session::new(false);
     session.output(b"0123456789");
     let added = CLEAR_HISTORY.len() as u64;
-    assert_eq!(session.ack(4), None);
-    assert_eq!(session.ack(added - 4 + 10), Some(Action::Core(CREDIT, 10u32.to_le_bytes().to_vec())));
-    assert_eq!(session.ack(0), None);
+    assert_eq!(session.ack(4), Ok(None));
+    assert_eq!(session.ack(added - 4 + 10), Ok(Some(Action::Core(CREDIT, 10u32.to_le_bytes().to_vec()))));
+    assert_eq!(session.ack(0), Ok(None));
+}
+
+#[test]
+fn an_ack_of_more_than_was_sent_and_not_yet_acknowledged_is_refused() {
+    let mut session = Session::new(false);
+    // nothing sent yet: no ack can mint credit, however often it comes
+    assert_eq!(session.ack(1 << 32), Err(Overacknowledged));
+    session.output(b"abc");
+    let added = CLEAR_HISTORY.len() as u64;
+    assert_eq!(session.ack(added + 3), Ok(Some(Action::Core(CREDIT, 3u32.to_le_bytes().to_vec()))));
+    assert_eq!(session.ack(1), Err(Overacknowledged));
+}
+
+#[test]
+fn an_invalid_utf8_byte_is_no_character_the_ask_waits_for() {
+    // TextDecoder reads 0xf5..0xff, 0xc0, 0xc1 and a lone continuation as one replacement each, not as a lead
+    for bytes in [b"\xf5".as_slice(), b"\xff", b"\xc0", b"\x80", b"\xe0\x80", b"\xf4\x90"] {
+        let mut session = Session::new(false);
+        session.output(bytes);
+        assert_eq!(session.attached(false), [Action::Browser(ask(true))], "after {bytes:x?}");
+    }
 }

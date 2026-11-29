@@ -100,8 +100,8 @@ it("streams a plain attach of this PC's pane from the gateway once the bridge of
   client.close();
 });
 
-it("attaches over /ws for the rest of the page when the socket fails before its first byte, and asks one new ticket on a revoke", async () => {
-  const page = pc(["/ws/terminal?ticket=t1", "/ws/terminal?ticket=t2", "/ws/terminal?ticket=t3"]);
+it("attaches over /ws for the rest of the attach when the socket fails before its first byte, and asks one new ticket on a revoke", async () => {
+  const page = pc(["/ws/terminal?ticket=t1", "/ws/terminal?ticket=t2", 409, "/ws/terminal?ticket=t4"]);
   const client = new HerdrSocket("wss://pc.test/ws?machine_id=local");
   client.connect();
   const bridge = page.bridge();
@@ -122,9 +122,84 @@ it("attaches over /ws for the rest of the page when the socket fails before its 
   await attached;
   expect(page.tickets).toHaveLength(2);
   expect(bridge.frames("attach").map((frame) => frame["pane_id"])).toEqual(["w1:p1"]);
+  // another pane still asks: the PC refuses this one (409), which keeps it on /ws
+  const refused = bridge.next("attach");
   client.attach("w1:p2", 80, 24);
-  expect(bridge.frames("attach").map((frame) => frame["pane_id"])).toEqual(["w1:p1", "w1:p2"]);
-  expect(page.tickets).toHaveLength(2);
+  await refused;
+  expect(page.tickets).toHaveLength(3);
+  // the next attach of the pane whose socket failed tries the gateway again; the refused pane does not
+  opened = page.gateway();
+  client.attach("w1:p1", 80, 24);
+  await opened;
+  client.attach("w1:p2", 80, 24);
+  expect(page.tickets.map((ticket) => (ticket as { pane_id: string }).pane_id)).toEqual(["w1:p1", "w1:p1", "w1:p2", "w1:p1"]);
+  expect(bridge.frames("attach").map((frame) => frame["pane_id"])).toEqual(["w1:p1", "w1:p2", "w1:p2"]);
+  client.close();
+});
+
+it("refuses typing after the page asks to interact until the gateway socket that may type has painted", async () => {
+  const page = pc(["/ws/terminal?ticket=t1", "/ws/terminal?ticket=t2"]);
+  const client = new HerdrSocket("wss://pc.test/ws?machine_id=local");
+  client.setMode("observe");
+  client.connect();
+  const bridge = page.bridge();
+  bridge.open();
+  bridge.receive({ type: "features", features: OFFER, connection: "c1" });
+  bridge.receive({ type: "role-ack", mode: "observe" });
+  bridge.receive(snapshot());
+  let opened = page.gateway();
+  client.attach("w1:p1", 80, 24);
+  const watching = await opened;
+  watching.open();
+  watching.receive({ type: "paint-end" });
+  client.setMode("interact");
+  // the open socket's ticket still only watches: what it took would be dropped
+  expect(client.canInput("w1:p1")).toBe(false);
+  expect(client.sendInput("w1:p1", "ls\r")).toBe(false);
+  opened = page.gateway();
+  bridge.receive({ type: "role-ack", mode: "interact" });
+  const typing = await opened;
+  expect(page.tickets).toEqual([{ pane_id: "w1:p1", observe: true }, { pane_id: "w1:p1", observe: false }]);
+  typing.open();
+  expect(client.sendInput("w1:p1", "ls\r")).toBe(false);
+  typing.receive({ type: "paint-end" });
+  expect(client.sendInput("w1:p1", "ls\r")).toBe(true);
+  expect(watching.sent.filter((frame) => frame instanceof Uint8Array)).toEqual([]);
+  expect(typing.sent).toEqual([new TextEncoder().encode("ls\r")]);
+  client.close();
+});
+
+it("holds for review the typing a direct socket took just before it was lost, never what output followed, and resends nothing", async () => {
+  const page = pc(["/ws/terminal?ticket=t1", "/ws/terminal?ticket=t2"]);
+  const client = new HerdrSocket("wss://pc.test/ws?machine_id=local");
+  client.connect();
+  const bridge = page.bridge();
+  bridge.open();
+  bridge.receive({ type: "features", features: OFFER, connection: "c1" });
+  bridge.receive(snapshot());
+  let opened = page.gateway();
+  client.attach("w1:p1", 80, 24);
+  const first = await opened;
+  first.open();
+  first.receive({ type: "paint-end" });
+  expect(client.sendInput("w1:p1", "ls\r")).toBe(true);
+  // the terminal's answer came after it: it arrived
+  first.receiveBytes(new TextEncoder().encode("ls\r\n"));
+  expect(client.sendInput("w1:p1", "rm -rf build")).toBe(true);
+  // a terminal's own reply is nobody's typing
+  expect(client.sendInput("w1:p1", "\x1b[1;1R", false, true)).toBe(true);
+  opened = page.gateway();
+  first.closeEvent(1006);
+  const second = await opened;
+  expect(client.takeUnconfirmedInput("w1:p1")).toEqual(["rm -rf build"]);
+  expect(client.takeUnconfirmedInput("w1:p1")).toEqual([]);
+  second.open();
+  second.receive({ type: "paint-end" });
+  expect(second.sent).toEqual([]);
+  // the page's connection ending takes the direct socket with it, and what it took unconfirmed too
+  expect(client.sendInput("w1:p1", "make\r")).toBe(true);
+  bridge.closeEvent(1006);
+  expect(client.takeUnconfirmedInput("w1:p1")).toEqual(["make\r"]);
   client.close();
 });
 

@@ -1,8 +1,8 @@
 //! `GET /ws/terminal?ticket=&cols=&rows=` (docs/direct-terminal.md, "Wire contract"): the ticket is checked before
 //! the upgrade, then one WebSocket carries one attach between the browser and the core.
 
-use super::attach::{Action, Session};
-use super::core::{Attach, AttachError, Core, Frame, CLOSE, DATA, RESIZE};
+use super::attach::{Action, Overacknowledged, Session};
+use super::core::{Attach, AttachError, Core, Frame, CLOSE, DATA, RESIZE, WRITE_WITHIN};
 use super::ticket::Ticket;
 use super::{now_ms, respond, Body, Shared};
 use base64::engine::general_purpose::STANDARD;
@@ -27,14 +27,19 @@ pub const PATH: &str = "/ws/terminal";
 const MAX_MESSAGE_BYTES: usize = 1 << 20;
 const REVOKED: u16 = 4401;
 const GONE: u16 = 4404;
+const PROTOCOL_ERROR: u16 = 1002;
+/// the browser took no message within WRITE_WITHIN (the code a stalled `/ws` viewer gets)
+const STALLED: u16 = 4008;
 const CLOSE_WITHIN: Duration = Duration::from_secs(2);
 
 
 pub fn open(mut request: Request<Incoming>, shared: &Arc<Shared>) -> Response<Body> {
     let headers = request.headers();
-    let has = |name, value: &str| headers.get(name).and_then(|told| told.to_str().ok()).is_some_and(|told| told.split(',').any(|part| part.trim().eq_ignore_ascii_case(value)));
-    let key = headers.get(SEC_WEBSOCKET_KEY).cloned();
-    let (Some(key), true, true, true) = (key, request.method() == hyper::Method::GET, has(UPGRADE, "websocket"), has(SEC_WEBSOCKET_VERSION, "13")) else {
+    let has = |name, value: &str| headers.get_all(name).iter().filter_map(|told| told.to_str().ok()).flat_map(|told| told.split(',')).any(|part| part.trim().eq_ignore_ascii_case(value));
+    // RFC 6455 4.2.1: the key is 16 random bytes in base64; all of it is checked before the ticket is spent
+    let key = headers.get(SEC_WEBSOCKET_KEY).filter(|key| STANDARD.decode(key.as_bytes()).is_ok_and(|bytes| bytes.len() == 16)).cloned();
+    let upgrading = has(CONNECTION, "upgrade") && has(UPGRADE, "websocket") && has(SEC_WEBSOCKET_VERSION, "13");
+    let (Some(key), true, true) = (key, request.method() == hyper::Method::GET, upgrading) else {
         return respond(StatusCode::BAD_REQUEST, "a WebSocket upgrade is expected");
     };
     let query = request.uri().query().unwrap_or("");
@@ -153,7 +158,7 @@ async fn from_core<S: AsyncRead + AsyncWrite + Unpin>(frame: Option<Frame>, sess
             let reason = serde_json::from_slice::<Value>(&frame.payload).ok();
             let code = reason.as_ref().and_then(|reason| reason.get("exit_code")).and_then(Value::as_i64);
             let exit = json!({ "type": "exit", "code": code });
-            if socket.send(Message::text(exit.to_string())).await.is_ok() {
+            if deliver(socket, Message::text(exit.to_string())).await.is_ok() {
                 close(socket, 1000).await;
             }
             Some(End::Exited)
@@ -162,7 +167,7 @@ async fn from_core<S: AsyncRead + AsyncWrite + Unpin>(frame: Option<Frame>, sess
             let cols = u16::from_le_bytes([frame.payload[0], frame.payload[1]]);
             let rows = u16::from_le_bytes([frame.payload[2], frame.payload[3]]);
             let geometry = json!({ "type": "geometry", "cols": cols, "rows": rows });
-            socket.send(Message::text(geometry.to_string())).await.err().map(|_| End::Browser)
+            deliver(socket, Message::text(geometry.to_string())).await.err()
         }
         _ => None,
     }
@@ -186,7 +191,11 @@ async fn from_browser<S: AsyncRead + AsyncWrite + Unpin>(message: Message, sessi
                         _ => return None,
                     }
                 }
-                Some("ack") => session.ack(number("bytes")?).into_iter().collect(),
+                // an ack of bytes never sent breaks the flow control the viewer's credit rests on: the socket is closed
+                Some("ack") => match session.ack(number("bytes")?) {
+                    Ok(credit) => credit.into_iter().collect(),
+                    Err(Overacknowledged) => return Some(End::Close(PROTOCOL_ERROR)),
+                },
                 _ => return None,
             }
         }
@@ -200,13 +209,13 @@ async fn perform<S: AsyncRead + AsyncWrite + Unpin>(actions: Vec<Action>, core: 
     for action in actions {
         match action {
             Action::Browser(bytes) => {
-                if socket.send(Message::binary(bytes)).await.is_err() {
-                    return Some(End::Browser);
+                if let Err(end) = deliver(socket, Message::binary(bytes)).await {
+                    return Some(end);
                 }
             }
             Action::PaintEnd => {
-                if socket.send(Message::text(r#"{"type":"paint-end"}"#)).await.is_err() {
-                    return Some(End::Browser);
+                if let Err(end) = deliver(socket, Message::text(r#"{"type":"paint-end"}"#)).await {
+                    return Some(end);
                 }
             }
             Action::Core(kind, payload) => {
@@ -219,10 +228,21 @@ async fn perform<S: AsyncRead + AsyncWrite + Unpin>(actions: Vec<Action>, core: 
     None
 }
 
-/// Sends the close frame and waits briefly for the browser's, so the code reaches it before the connection ends.
+/// One message to the browser. hc never has more than its 256 KiB window out to a viewer, which crosses even a
+/// 32 KiB/s link within WRITE_WITHIN: a browser that takes no message in that time stopped reading.
+async fn deliver<S: AsyncRead + AsyncWrite + Unpin>(socket: &mut WebSocketStream<S>, message: Message) -> Result<(), End> {
+    match tokio::time::timeout(WRITE_WITHIN, socket.send(message)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(_)) => Err(End::Browser),
+        Err(_) => Err(End::Close(STALLED)),
+    }
+}
+
+/// Sends the close frame and waits briefly for the browser's, so the code reaches it before the connection ends; a
+/// browser that does not take the frame in that time is left as it is.
 async fn close<S: AsyncRead + AsyncWrite + Unpin>(socket: &mut WebSocketStream<S>, code: u16) {
     let frame = CloseFrame { code: CloseCode::from(code), reason: "".into() };
-    if socket.send(Message::Close(Some(frame))).await.is_err() {
+    if !matches!(tokio::time::timeout(CLOSE_WITHIN, socket.send(Message::Close(Some(frame)))).await, Ok(Ok(()))) {
         return;
     }
     let _ = tokio::time::timeout(CLOSE_WITHIN, async { while let Some(Ok(_)) = socket.next().await {} }).await;

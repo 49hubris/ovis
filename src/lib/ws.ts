@@ -19,6 +19,11 @@ export type SubmitResult = { ok: true; pending?: PendingMessage; unconfirmed?: t
 
 const FEATURES_WAIT_MS = 2000;
 /**
+ * The gateway confirms no typing (docs/direct-terminal.md): what a direct socket took counts as arrived once output
+ * came after it, or once the socket stayed open this long after it. The rest is held for review when the socket is lost.
+ */
+const DIRECT_TYPING_CONFIRMED_MS = 2000;
+/**
  * The server types nothing once 45s have passed since the message reached it (queued behind
  * others included) and a send that started in time ends within two more 10s RPCs, so a
  * message the client gave up on is never submitted later.
@@ -134,6 +139,10 @@ interface AttachState {
   direct?: DirectTerminal;
   /** the page uses what leases this connection's attachment (keepOnBridge): no gateway until the pane is attached again */
   onBridge?: true;
+  /** this attach's direct terminal failed before its first byte: the pane streams over this connection until it is attached again */
+  directFailed?: true;
+  /** typing the direct terminal took and nothing confirmed yet (DIRECT_TYPING_CONFIRMED_MS); `text` null for a password's key */
+  directTyped?: { text: string | null; at: number }[];
 }
 
 function defaultUrl(): string {
@@ -200,8 +209,8 @@ export class HerdrSocket {
   private readonly local: boolean;
   /** the bridge's last feature list offered its terminal gateway ("direct-terminal"): kept across a reconnect, so its panes go straight back to it */
   private directOffered = false;
-  /** a direct terminal failed before its first byte: every attach of this page goes over this connection */
-  private directFailed = false;
+  /** panes the PC refused a ticket for (409 direct_unavailable): every attach of them goes over this connection */
+  private readonly directRefused = new Set<string>();
   private readonly outputHandlers = new Set<OutputHandler>();
   private retries = 0;
   /** When this connection opened; a brief open must not restart a flapping connection's retries. */
@@ -430,7 +439,7 @@ export class HerdrSocket {
         delete state.fitOffered;
         // Only the old connection could have ignored that resize. This attach already carries the current size intent.
         delete state.pendingKeptFit;
-        if (this.takesDirect(state)) this.openDirect(paneId, state);
+        if (this.takesDirect(paneId, state)) this.openDirect(paneId, state);
         else this.rawSend(this.attachFrame(paneId, state));
       }
     });
@@ -654,8 +663,10 @@ export class HerdrSocket {
     if (this.openedAt !== null) this.lostAt = Date.now();
     this.openedAt = null;
     this.socket = null;
-    // the panes' direct terminals go with it, and come back with the next connection, as its attaches do
-    for (const state of this.attached.values()) {
+    // the panes' direct terminals go with it, and come back with the next connection, as its attaches do; what they
+    // took unconfirmed is held for review as this connection's is
+    for (const [paneId, state] of this.attached) {
+      this.holdDirectTyping(paneId, state);
       state.direct?.close();
       delete state.direct;
     }
@@ -664,17 +675,9 @@ export class HerdrSocket {
     this.linkUpAt = null;
     this.answeredOffline = false;
     // typing no pong confirmed may never have reached the server: the panes' terminals hold it for review
-    for (const [paneId, typed] of this.unconfirmed) {
-      const earlier = this.lostInput.get(paneId);
-      const kept = earlier !== undefined && earlier.lifetime === this.lifetime ? earlier.typed : [];
-      this.lostInput.set(paneId, { lifetime: this.lifetime, typed: [...kept, ...typed.map((entry) => entry.text)] });
-    }
+    for (const [paneId, typed] of this.unconfirmed) this.holdLostInput(paneId, typed.map((entry) => entry.text));
     this.unconfirmed.clear();
-    for (const [paneId, fences] of this.unconfirmedSecrets) {
-      const earlier = this.lostSecrets.get(paneId);
-      const kept = earlier !== undefined && earlier.lifetime === this.lifetime ? earlier.count : 0;
-      this.lostSecrets.set(paneId, { lifetime: this.lifetime, count: kept + fences.length });
-    }
+    for (const [paneId, fences] of this.unconfirmedSecrets) this.holdLostSecrets(paneId, fences.length);
     this.unconfirmedSecrets.clear();
     this.inputFence = null;
     for (const handler of this.disconnectHandlers) handler();
@@ -977,7 +980,7 @@ export class HerdrSocket {
     this.changeLease(paneId);
     const before = this.attached.get(paneId);
     const state: AttachState = { cols, rows, keepSize, releaseSizeOwed: !keepSize, windowsFit };
-    const direct = this.connected && this.takesDirect(state);
+    const direct = this.connected && this.takesDirect(paneId, state);
     if (before?.direct !== undefined) this.endDirect(paneId, before);
     else if (before !== undefined && direct) this.send({ type: "detach", pane_id: paneId });
     this.attached.set(paneId, state);
@@ -1018,12 +1021,14 @@ export class HerdrSocket {
   }
 
   /**
-   * A plain attach of this PC's own pane, while its bridge offers the gateway and no direct terminal of this page failed.
+   * A plain attach of this PC's own pane, while its bridge offers the gateway, unless the PC refused the pane a ticket or
+   * this attach's direct terminal failed already (one try per attach).
    * `windowsFit` is no sign of a mirror: the page says it with every attach. A Windows mirror is one whose bridge offered
    * its fit (`fitOffered`), and has no core stream for the gateway anyway.
    */
-  private takesDirect(state: AttachState): boolean {
-    return this.local && this.directOffered && !this.directFailed && !state.keepSize && state.fitOffered !== true && state.onBridge !== true;
+  private takesDirect(paneId: string, state: AttachState): boolean {
+    return this.local && this.directOffered && !this.directRefused.has(paneId) && state.directFailed !== true
+      && !state.keepSize && state.fitOffered !== true && state.onBridge !== true;
   }
 
   /**
@@ -1045,7 +1050,7 @@ export class HerdrSocket {
     if (offered === this.directOffered) return;
     this.directOffered = offered;
     for (const [paneId, state] of this.attached) {
-      if (offered && state.direct === undefined && this.takesDirect(state)) {
+      if (offered && state.direct === undefined && this.takesDirect(paneId, state)) {
         this.rawSend({ type: "detach", pane_id: paneId });
         // typing waits for the gateway's first paint, not the attachment given up
         this.inputReady.delete(paneId);
@@ -1064,6 +1069,8 @@ export class HerdrSocket {
     const stream: DirectTerminal = new DirectTerminal({ paneId, observe: this.mode === "observe", grid: { cols: state.cols, rows: state.rows } }, {
       output: (data, acknowledge) => {
         if (!current()) return;
+        // output after typing confirms it (DIRECT_TYPING_CONFIRMED_MS)
+        delete state.directTyped;
         this.outputSeen.add(paneId);
         for (const handler of this.outputHandlers) handler(paneId, data, acknowledge);
       },
@@ -1080,14 +1087,16 @@ export class HerdrSocket {
         this.endDirect(paneId, state);
         this.emit({ type: "pty-exit", pane_id: paneId, code });
       },
-      unavailable: () => {
+      unavailable: (refused) => {
         if (!current()) return;
-        this.directFailed = true;
+        if (refused) this.directRefused.add(paneId);
+        else state.directFailed = true;
         this.endDirect(paneId, state);
         this.attachOverSocket(paneId, state);
       },
       lost: () => {
         if (!current()) return;
+        this.holdDirectTyping(paneId, state);
         this.endDirect(paneId, state);
         if (this.connected) this.openDirect(paneId, state);
       },
@@ -1100,10 +1109,34 @@ export class HerdrSocket {
   private endDirect(paneId: string, state: AttachState): void {
     const watch = this.conversationWanted.has(paneId) ? this.conversationWatch(paneId, false) : null;
     if (watch !== null) this.send(watch);
+    // a close of our own: the gateway reads what the socket took before its close frame
     state.direct?.close();
     delete state.direct;
+    delete state.directTyped;
     this.inputReady.delete(paneId);
     this.changeLease(paneId);
+  }
+
+  /** What a lost direct socket took that neither output nor DIRECT_TYPING_CONFIRMED_MS confirmed: held for review, never resent. */
+  private holdDirectTyping(paneId: string, state: AttachState): void {
+    const now = Date.now();
+    const lost = (state.directTyped ?? []).filter((entry) => now - entry.at < DIRECT_TYPING_CONFIRMED_MS);
+    delete state.directTyped;
+    const typed = lost.flatMap((entry) => (entry.text === null ? [] : [entry.text]));
+    if (typed.length > 0) this.holdLostInput(paneId, typed);
+    if (lost.length > typed.length) this.holdLostSecrets(paneId, lost.length - typed.length);
+  }
+
+  private holdLostInput(paneId: string, typed: string[]): void {
+    const earlier = this.lostInput.get(paneId);
+    const kept = earlier !== undefined && earlier.lifetime === this.lifetime ? earlier.typed : [];
+    this.lostInput.set(paneId, { lifetime: this.lifetime, typed: [...kept, ...typed] });
+  }
+
+  private holdLostSecrets(paneId: string, count: number): void {
+    const earlier = this.lostSecrets.get(paneId);
+    const kept = earlier !== undefined && earlier.lifetime === this.lifetime ? earlier.count : 0;
+    this.lostSecrets.set(paneId, { lifetime: this.lifetime, count: kept + count });
   }
 
   conversationPushes(): boolean {
@@ -1317,8 +1350,10 @@ export class HerdrSocket {
 
   private takesKey(paneId: string, typedAt?: number): boolean {
     this.noteNetwork();
+    // a direct terminal opened to watch drops typing: one that may type replaces it once the role is acknowledged
     return this.linkUpAt !== null && (typedAt === undefined || typedAt > this.linkUpAt)
-      && this.connected && !this.probing && this.mode === "interact" && this.inputReady.has(paneId);
+      && this.connected && !this.probing && this.mode === "interact" && this.inputReady.has(paneId)
+      && this.attached.get(paneId)?.direct?.observe !== true;
   }
 
   canQueueMessages(): boolean {
@@ -1334,9 +1369,16 @@ export class HerdrSocket {
    * `typedAt`: when it was captured (markTyped), for typing that waited; see takesKey */
   sendInput(paneId: string, text: string, stop = false, automatic = false, secret = false, typedAt?: number): boolean {
     if (!this.takesKey(paneId, typedAt)) { this.traceProbeRefusal(); return false; }
-    // straight to the gateway, which confirms nothing: what a lost socket took is not held for review
-    const direct = this.attached.get(paneId)?.direct;
-    if (direct !== undefined) return direct.type(text, automatic);
+    // straight to the gateway, which confirms nothing: kept until output or time confirms it (holdDirectTyping)
+    const state = this.attached.get(paneId);
+    if (state?.direct !== undefined) {
+      if (!state.direct.type(text, automatic)) return false;
+      if (automatic) return true;
+      const now = Date.now();
+      const unconfirmed = (state.directTyped ?? []).filter((entry) => now - entry.at < DIRECT_TYPING_CONFIRMED_MS);
+      state.directTyped = [...unconfirmed, { text: secret ? null : text, at: now }];
+      return true;
+    }
     // a password's too: its input-result proves the pane took it, where a pong proves only that the bridge read it
     const id = !automatic && (!this.featuresKnown || this.features.has("input-receipt")) ? this.nextInput++ : undefined;
     try { this.rawSend({ type: "input", pane_id: paneId, text, ...(stop ? { stop: true } : {}), ...(automatic ? { automatic: true } : {}), ...(id !== undefined ? { id } : {}) }); } catch { return false; }

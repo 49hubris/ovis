@@ -64,20 +64,6 @@ pub fn sequence_after(mut state: Sequence, bytes: &[u8]) -> Sequence {
     state
 }
 
-/// How many continuation bytes of a UTF-8 character are still to come after `bytes`, given `pending` before them.
-pub fn utf8_pending(mut pending: u8, bytes: &[u8]) -> u8 {
-    for &byte in bytes {
-        pending = match byte {
-            0x80..=0xbf if pending > 0 => pending - 1,
-            0xf0..=0xff => 3,
-            0xe0..=0xef => 2,
-            0xc0..=0xdf => 1,
-            _ => 0,
-        };
-    }
-    pending
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ModeParse {
     Ground,

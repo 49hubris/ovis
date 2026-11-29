@@ -23,6 +23,12 @@ const HEADER_BYTES: usize = 9;
 /// hc's own ceiling for one frame's payload, and for the plain hello line before framing
 const MAX_PAYLOAD_BYTES: usize = 16 * 1024 * 1024;
 const ANSWER_WITHIN: Duration = Duration::from_secs(10);
+/// A write to hc or to a browser's socket that does not finish within this ends the viewer: the bounded stall of
+/// docs/terminal-flow-control.md, so a reader that stopped cannot hold a viewer, its task and hc's attach for ever.
+#[cfg(not(test))]
+pub const WRITE_WITHIN: Duration = Duration::from_secs(10);
+#[cfg(test)]
+pub const WRITE_WITHIN: Duration = Duration::from_millis(300);
 /// Scrollback lines each attach starts with (shared/terminal-flow.ts TERMINAL_HISTORY_LINES).
 const HISTORY_LINES: u32 = 2000;
 
@@ -170,7 +176,10 @@ impl Core {
     }
 
     async fn send_on(&mut self, channel: u32, kind: u8, payload: &[u8]) -> io::Result<()> {
-        self.stream.write_all(&encode(channel, kind, payload)).await
+        match tokio::time::timeout(WRITE_WITHIN, self.stream.write_all(&encode(channel, kind, payload))).await {
+            Ok(written) => written,
+            Err(_) => Err(io::Error::new(io::ErrorKind::TimedOut, "hc took no frame in time")),
+        }
     }
 }
 
