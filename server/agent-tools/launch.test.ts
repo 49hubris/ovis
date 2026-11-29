@@ -62,6 +62,21 @@ it.skipIf(process.platform === "win32")("one launch config holds both relays; no
   } finally { useAgentToolHub(null); serveRuntime(null); hub.close(); rmSync(dir,{recursive:true,force:true}); }
 });
 
+it.skipIf(process.platform === "win32")("the built-in browser goes in the launch config with its socket and token file, and is left out without them", () => {
+  const dir = mkdtempSync(join(tmpdir(), "at-launch-"));
+  const hub = new AgentToolHub({ dir, acp: new AcpChildren(join(dir, "acp")), setting: () => ({ level: "view", depth: 1, harnesses: [] }) });
+  serveRuntime(HERDR_CORE); useAgentToolHub(hub);
+  const config = (launch: ReturnType<typeof launchHarnessTool>) => JSON.parse(readFileSync(String(launch!.args[1]), "utf8")).mcpServers;
+  try {
+    hub.listen();
+    const builtIn = { command: ["/opt/ovis/ovis-server", "browser-mcp"] as [string, string], socket: "/run/ovis/browser.sock", tokenFile: "/state/browser-tokens/k.token" };
+    const given = config(launchHarnessTool("t1", "claude", { platform: "linux", browsers: { claude: "ovis" }, builtIn: () => builtIn }));
+    expect(given["ovis-browser"]).toEqual({ type: "stdio", command: "/opt/ovis/ovis-server", args: ["browser-mcp", "--socket", builtIn.socket, "--token-file", builtIn.tokenFile] });
+    expect(Object.keys(config(launchHarnessTool("t2", "claude", { platform: "linux", browsers: { claude: "ovis" }, builtIn: () => null })))).toEqual(["ovis-agent"]);
+    expect(Object.keys(config(launchHarnessTool("t3", "claude", { platform: "linux", browsers: { claude: "ovis" } })))).toEqual(["ovis-agent"]);
+  } finally { useAgentToolHub(null); serveRuntime(null); hub.close(); rmSync(dir,{recursive:true,force:true}); }
+});
+
 it.skipIf(process.platform === "win32")("an OmO started from the pane's shell gets the extension and its run's token in its environment", async () => {
   const dir = mkdtempSync(join(tmpdir(), "at-launch-"));
   const hub = new AgentToolHub({ dir, acp: new AcpChildren(join(dir, "acp")), setting: () => ({ level: "view", depth: 1, harnesses: [] }) });
