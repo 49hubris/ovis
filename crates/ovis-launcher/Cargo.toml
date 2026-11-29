@@ -1,0 +1,20 @@
+[package]
+name = "ovis-launcher"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Spike: the managed launcher and supervisor (server/managed.ts, server/supervisor.ts) as one small Rust process"
+
+[[bin]]
+name = "ovis-launcher"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
