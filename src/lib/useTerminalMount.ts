@@ -2093,8 +2093,10 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         const alternate = terminalScreen(term).alternate;
         const mouseTracking = term.modes.mouseTrackingMode !== "none";
         // Codex and Claude Code in fullscreen consume their own wheel reports. Do not infer
-        // a one-row step from mouse mode alone: the bridge and other TUIs use it too.
-        if (alternate && mouseTracking && (agentRef.current === "codex" || agentRef.current === "claude")) return "app-wheel";
+        // a one-row step from mouse mode alone: the bridge and other TUIs use it too. Only
+        // herdr-core streams the program's own modes: herdr's attach is always on the alternate
+        // screen with mouse reporting, and herdr scrolls three rows a report.
+        if (socket.hasTerminalHistory() && alternate && mouseTracking && (agentRef.current === "codex" || agentRef.current === "claude")) return "app-wheel";
         return "wheel";
       };
       const touchStepPixels = (route = touchScrollRoute()): number =>

@@ -89,10 +89,12 @@ const evidence = process.env.UI_EVIDENCE_DIR;
 const sent = (page: Page) => page.evaluate(() => window.dragFixture.inputs.map((frame) => frame.text ?? "").join(""));
 
 await withDemoBrowser({ tempPrefix: "codex-drag-demo-", afterTransport: `\n<script>(${installDragFixture.toString()})()</script>` }, async ({ newContext, baseUrl }) => {
+  // herdr's attach is on the alternate screen with mouse reporting whatever the pane runs, and herdr
+  // scrolls three rows a report: there Codex and Claude keep herdr's step, as any pane does
   for (const { pane, name, kind, local = false, oneRow = false } of [
-    { pane: panes.web, name: "Codex fullscreen", oneRow: true, kind: "herdr" },
+    { pane: panes.web, name: "Codex fullscreen", kind: "herdr" },
     { pane: panes.web, name: "Codex fullscreen", oneRow: true, kind: "core" },
-    { pane: panes.api, name: "Claude fullscreen", oneRow: true, kind: "herdr" },
+    { pane: panes.api, name: "Claude fullscreen", kind: "herdr" },
     { pane: panes.api, name: "Claude fullscreen", oneRow: true, kind: "core" },
     { pane: panes.api, name: "Claude main screen", local: true, kind: "core" },
     { pane: panes.shell, name: "Shell local history", local: true, kind: "core" },
