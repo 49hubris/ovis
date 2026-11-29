@@ -105,6 +105,20 @@ it("names the folder OVIS_PASTE_DIR sends uploads to in the features frame, and 
   }
 });
 
+it("lists direct-terminal only while the launcher's gateway streams this server's panes", async () => {
+  for (const direct of [undefined, false, true]) {
+    const handler = createSocket({
+      clients: new Set(), present: new Set(), stopped: () => false, admit: () => true, setRole() {}, watchable: () => true, terminalHistory: () => true, terminalModes: () => true, watchPane() {}, unwatchPane() {},
+      end() {}, holdPending() {}, attachments: new Map(), ...(direct === undefined ? {} : { directTerminal: () => direct }),
+      clientSnapshot: async () => ({ workspaces: [], panes: [], agents: [], layouts: [] }) as unknown as SessionSnapshot, herdrLifetime: () => undefined, browserSnapshot: (snapshot) => snapshot, countVisit() {}, drainOutput() {}, frames: {} as never,
+    });
+    const frames: { type: string; features?: string[] }[] = [];
+    const client: Client = { data: connectionData({ deviceId: undefined, readOnly: false }), readyState: WebSocket.OPEN, getBufferedAmount: () => 0, send: (raw: string) => { frames.push(JSON.parse(raw)); return raw.length; }, close: () => {} };
+    await handler.open!(client);
+    expect(frames[0]!.features!.includes("direct-terminal")).toBe(direct === true);
+  }
+});
+
 it("lists account-opens-all/1 by default but not with OVIS_ACCOUNT_OPENS_ALL=0", async () => {
   const previous = process.env["OVIS_ACCOUNT_OPENS_ALL"];
   try {

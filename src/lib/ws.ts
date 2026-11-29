@@ -5,8 +5,14 @@ import { OUTPUT_STALLED_CLOSE_CODE } from "../../shared/terminal-flow.ts";
 import { promptSet } from "../../shared/secret-prompt.ts";
 import { ConnectionTrace } from "./connectionTrace.ts";
 import { abandonNativeReads, getTransport, type Transport, type WebSocketLike } from "./transport.ts";
+import { DirectTerminal } from "./directTerminal.ts";
+import { LOCAL_MACHINE } from "../../shared/machines.ts";
 
 type Handler = (message: ServerMessage) => void;
+/** a direct terminal's output (lib/directTerminal.ts): its bytes, written as a pty-data frame's text is, and acknowledged from the write callback */
+type OutputHandler = (paneId: string, data: Uint8Array, acknowledge: () => void) => void;
+/** the bridge's frames about a pane's attachment, which a pane the launcher's gateway streams no longer has */
+const ATTACHMENT_FRAMES = new Set<ServerMessage["type"]>(["pty-data", "input-ready", "output-recovering", "pty-exit", "pane-geometry", "attach-resumed"]);
 
 export type SubmitDelivery = "immediate" | "queue" | "hold";
 export type SubmitResult = { ok: true; pending?: PendingMessage; unconfirmed?: true; replayed?: true; typedNow?: true; sendingAt?: string } | { ok: false; code: string; message: string; draft?: string; box?: string };
@@ -124,6 +130,8 @@ interface AttachState {
   windowsFit: boolean;
   fitOffered?: boolean;
   pendingKeptFit?: boolean;
+  /** the pane streams from the launcher's terminal gateway, not this connection's attach */
+  direct?: DirectTerminal;
 }
 
 function defaultUrl(): string {
@@ -186,6 +194,13 @@ export class HerdrSocket {
   /** the herdr this connection proved by a trusted features frame or its snapshot (`herdr_lifetime`); null until then */
   private lifetime: string | undefined | null = null;
   private readonly conversationWanted = new Set<string>();
+  /** this PC's own panes (no other PC's through it): only they may stream from its terminal gateway */
+  private readonly local: boolean;
+  /** the bridge's last feature list offered its terminal gateway ("direct-terminal"): kept across a reconnect, so its panes go straight back to it */
+  private directOffered = false;
+  /** a direct terminal failed before its first byte: every attach of this page goes over this connection */
+  private directFailed = false;
+  private readonly outputHandlers = new Set<OutputHandler>();
   private retries = 0;
   /** When this connection opened; a brief open must not restart a flapping connection's retries. */
   private openedAt: number | null = null;
@@ -291,6 +306,7 @@ export class HerdrSocket {
 
   constructor(url: string = defaultUrl()) {
     this.url = url;
+    this.local = (new URL(url, "http://localhost").searchParams.get("machine_id") ?? LOCAL_MACHINE) === LOCAL_MACHINE;
     linkWatchers.add(this);
     this.trace = new ConnectionTrace(url, () => ({
       connection: this.connectionEpoch, socket_state: this.socket?.readyState ?? null,
@@ -412,7 +428,8 @@ export class HerdrSocket {
         delete state.fitOffered;
         // Only the old connection could have ignored that resize. This attach already carries the current size intent.
         delete state.pendingKeptFit;
-        this.rawSend({ type: "attach", pane_id: paneId, cols: state.cols, rows: state.rows, flow_control: "ack", ...(state.windowsFit ? { windows_fit: true } : {}), receipt_resume_id: receiptResumeId(), ...(state.keepSize ? { keep_size: true } : {}) });
+        if (this.takesDirect(state)) this.openDirect(paneId, state);
+        else this.rawSend(this.attachFrame(paneId, state));
       }
     });
 
@@ -430,6 +447,8 @@ export class HerdrSocket {
       } catch {
         return;
       }
+      // what is still on its way from an attachment this connection gave up for the gateway is not that pane's screen
+      if (ATTACHMENT_FRAMES.has(message.type) && "pane_id" in message && this.attached.get(message.pane_id!)?.direct !== undefined) return;
       if (message.type === "pong") {
         for (const [paneId, stale] of this.superseded) if (stale.fence !== null && message.id >= stale.fence) this.superseded.delete(paneId);
         this.confirmInput(message.id);
@@ -459,6 +478,10 @@ export class HerdrSocket {
       if (message.type === "role-ack") {
         this.mode = message.mode; this.roleChanges += 1;
         if (message.mode === "observe") for (const state of this.attached.values()) if (state.fitOffered) state.keepSize = true;
+        // a direct terminal's ticket says whether it may type: one of the other role is opened again
+        for (const [paneId, state] of this.attached) {
+          if (state.direct !== undefined && state.direct.observe !== (message.mode === "observe")) { this.endDirect(paneId, state); this.openDirect(paneId, state); }
+        }
       }
       const readyPane = "pane_id" in message && typeof message.pane_id === "string" ? message.pane_id : null;
       const wasReady = readyPane !== null && this.inputReady.has(readyPane);
@@ -472,6 +495,7 @@ export class HerdrSocket {
       if (message.type === "features" || message.type === "snapshot") {
         this.terminalHistory = (message.features ?? []).includes("terminal-history");
         this.machineEventsOffered = message.features?.includes("machine-events") ?? false;
+        this.offerDirect((message.features ?? []).includes("direct-terminal"));
       }
       if ((message.type === "features" && this.featuresTrusted(message)) || message.type === "snapshot") {
         const first = !this.featuresKnown;
@@ -493,9 +517,10 @@ export class HerdrSocket {
         if (!this.features.has("input-ready")) for (const pane of this.outputSeen) if (this.attached.has(pane)) this.inputReady.add(pane);
         // Capabilities arrive after open's role/attach replay. Restore only current interest,
         // never send an unknown frame to an older bridge or replay a hidden/detached chat.
-        if (first && this.features.has("conversation-watch")) {
+        if (first) {
           for (const paneId of this.attached.keys()) {
-            if (this.conversationWanted.has(paneId)) this.rawSend({ type: "conversation-watch", pane_id: paneId, enabled: true, visible_cards: true });
+            const watch = this.conversationWanted.has(paneId) ? this.conversationWatch(paneId, true) : null;
+            if (watch !== null) this.rawSend(watch);
           }
         }
         if (this.features.has("watch")) {
@@ -627,6 +652,11 @@ export class HerdrSocket {
     if (this.openedAt !== null) this.lostAt = Date.now();
     this.openedAt = null;
     this.socket = null;
+    // the panes' direct terminals go with it, and come back with the next connection, as its attaches do
+    for (const state of this.attached.values()) {
+      state.direct?.close();
+      delete state.direct;
+    }
     this.clearConnectTimer();
     this.clearLiveness();
     this.linkUpAt = null;
@@ -915,6 +945,11 @@ export class HerdrSocket {
     };
   }
 
+  onDirectOutput(handler: OutputHandler): () => void {
+    this.outputHandlers.add(handler);
+    return () => { this.outputHandlers.delete(handler); };
+  }
+
   onDisconnect(handler: () => void): () => void {
     this.disconnectHandlers.add(handler);
     return () => { this.disconnectHandlers.delete(handler); };
@@ -938,11 +973,14 @@ export class HerdrSocket {
     this.outputSeen.delete(paneId);
     this.inputReady.delete(paneId);
     this.changeLease(paneId);
-    this.attached.set(paneId, { cols, rows, keepSize, releaseSizeOwed: !keepSize, windowsFit });
-    this.send({ type: "attach", pane_id: paneId, cols, rows, flow_control: "ack", ...(windowsFit ? { windows_fit: true } : {}), receipt_resume_id: receiptResumeId(), ...(keepSize ? { keep_size: true } : {}) });
-    if (this.conversationWanted.has(paneId) && this.features.has("conversation-watch")) {
-      this.send({ type: "conversation-watch", pane_id: paneId, enabled: true, visible_cards: true });
-    }
+    const before = this.attached.get(paneId);
+    const state: AttachState = { cols, rows, keepSize, releaseSizeOwed: !keepSize, windowsFit };
+    const direct = this.connected && this.takesDirect(state);
+    if (before?.direct !== undefined) this.endDirect(paneId, before);
+    else if (before !== undefined && direct) this.send({ type: "detach", pane_id: paneId });
+    this.attached.set(paneId, state);
+    if (direct) this.openDirect(paneId, state);
+    else this.attachOverSocket(paneId, state);
     if (this.stopped) {
       this.stopped = false;
       this.stoppedHidden = false;
@@ -955,9 +993,101 @@ export class HerdrSocket {
     if (this.conversationWanted.has(paneId) === enabled) return;
     if (enabled) this.conversationWanted.add(paneId);
     else this.conversationWanted.delete(paneId);
-    if (this.attached.has(paneId) && this.features.has("conversation-watch")) {
-      this.send({ type: "conversation-watch", pane_id: paneId, enabled, ...(enabled ? { visible_cards: true } : {}) });
+    const watch = this.attached.has(paneId) ? this.conversationWatch(paneId, enabled) : null;
+    if (watch !== null) this.send(watch);
+  }
+
+  /** A pane's chat interest: on its attachment, or ("conversation-watch-detached") on none for one its direct terminal streams. */
+  private conversationWatch(paneId: string, enabled: boolean): ClientMessage | null {
+    if (this.attached.get(paneId)?.direct === undefined) {
+      return this.features.has("conversation-watch") ? { type: "conversation-watch", pane_id: paneId, enabled, ...(enabled ? { visible_cards: true as const } : {}) } : null;
     }
+    return this.features.has("conversation-watch-detached") ? { type: "conversation-watch", pane_id: paneId, enabled, detached: true } : null;
+  }
+
+  private attachFrame(paneId: string, state: AttachState): ClientMessage {
+    return { type: "attach", pane_id: paneId, cols: state.cols, rows: state.rows, flow_control: "ack", ...(state.windowsFit ? { windows_fit: true } : {}), receipt_resume_id: receiptResumeId(), ...(state.keepSize ? { keep_size: true } : {}) };
+  }
+
+  private attachOverSocket(paneId: string, state: AttachState): void {
+    this.send(this.attachFrame(paneId, state));
+    const watch = this.conversationWanted.has(paneId) ? this.conversationWatch(paneId, true) : null;
+    if (watch !== null) this.send(watch);
+  }
+
+  /**
+   * A plain attach of this PC's own pane, while its bridge offers the gateway and no direct terminal of this page failed.
+   * `windowsFit` is no sign of a mirror: the page says it with every attach. A Windows mirror is one whose bridge offered
+   * its fit (`fitOffered`), and has no core stream for the gateway anyway.
+   */
+  private takesDirect(state: AttachState): boolean {
+    return this.local && this.directOffered && !this.directFailed && !state.keepSize && state.fitOffered !== true;
+  }
+
+  /** The bridge's feature list says whether it offers its gateway: panes move to it, or back to this connection. */
+  private offerDirect(offered: boolean): void {
+    if (offered === this.directOffered) return;
+    this.directOffered = offered;
+    for (const [paneId, state] of this.attached) {
+      if (offered && state.direct === undefined && this.takesDirect(state)) {
+        this.rawSend({ type: "detach", pane_id: paneId });
+        // typing waits for the gateway's first paint, not the attachment given up
+        this.inputReady.delete(paneId);
+        this.changeLease(paneId);
+        this.openDirect(paneId, state);
+      } else if (!offered && state.direct !== undefined) {
+        this.endDirect(paneId, state);
+        this.attachOverSocket(paneId, state);
+      }
+    }
+  }
+
+  /** Streams the pane from the gateway, telling this connection's handlers what it says as the bridge's attach would. */
+  private openDirect(paneId: string, state: AttachState): void {
+    const current = (): boolean => this.attached.get(paneId) === state && state.direct === stream;
+    const stream: DirectTerminal = new DirectTerminal({ paneId, observe: this.mode === "observe", grid: { cols: state.cols, rows: state.rows } }, {
+      output: (data, acknowledge) => {
+        if (!current()) return;
+        this.outputSeen.add(paneId);
+        for (const handler of this.outputHandlers) handler(paneId, data, acknowledge);
+      },
+      // the first paint is in: the pane takes input, as the bridge's input-ready says of its attach
+      paintEnd: () => {
+        if (!current()) return;
+        this.inputReady.add(paneId);
+        this.changeLease(paneId);
+        this.emit({ type: "input-ready", pane_id: paneId });
+      },
+      geometry: (cols, rows) => { if (current()) this.emit({ type: "pane-geometry", pane_id: paneId, cols, rows }); },
+      exit: (code) => {
+        if (!current()) return;
+        this.endDirect(paneId, state);
+        this.emit({ type: "pty-exit", pane_id: paneId, code });
+      },
+      unavailable: () => {
+        if (!current()) return;
+        this.directFailed = true;
+        this.endDirect(paneId, state);
+        this.attachOverSocket(paneId, state);
+      },
+      lost: () => {
+        if (!current()) return;
+        this.endDirect(paneId, state);
+        if (this.connected) this.openDirect(paneId, state);
+      },
+    });
+    state.direct = stream;
+    const watch = this.conversationWanted.has(paneId) ? this.conversationWatch(paneId, true) : null;
+    if (watch !== null) this.send(watch);
+  }
+
+  private endDirect(paneId: string, state: AttachState): void {
+    const watch = this.conversationWanted.has(paneId) ? this.conversationWatch(paneId, false) : null;
+    if (watch !== null) this.send(watch);
+    state.direct?.close();
+    delete state.direct;
+    this.inputReady.delete(paneId);
+    this.changeLease(paneId);
   }
 
   conversationPushes(): boolean {
@@ -985,8 +1115,10 @@ export class HerdrSocket {
     this.outputSeen.delete(paneId);
     this.inputReady.delete(paneId);
     this.changeLease(paneId);
+    const state = this.attached.get(paneId);
+    if (state?.direct !== undefined) this.endDirect(paneId, state);
+    else this.send({ type: "detach", pane_id: paneId });
     this.attached.delete(paneId);
-    this.send({ type: "detach", pane_id: paneId });
   }
 
   /**
@@ -1080,7 +1212,8 @@ export class HerdrSocket {
     if (state.windowsFit && !state.fitOffered && state.keepSize) state.pendingKeptFit = true;
     state.keepSize = false;
     state.releaseSizeOwed = true;
-    this.send({ type: "resize", pane_id: paneId, cols, rows });
+    if (state.direct !== undefined) state.direct.resize(cols, rows);
+    else this.send({ type: "resize", pane_id: paneId, cols, rows });
   }
 
   canSearchConversation(): boolean {
@@ -1115,7 +1248,8 @@ export class HerdrSocket {
     const drove = state.releaseSizeOwed;
     state.keepSize = true;
     state.releaseSizeOwed = false;
-    if (drove && this.mode === "interact") this.send({ type: "release-size", pane_id: paneId });
+    // the gateway has no release: a direct terminal keeps its grid until it is resized or closed
+    if (drove && this.mode === "interact" && state.direct === undefined) this.send({ type: "release-size", pane_id: paneId });
   }
 
   holdsSize(paneId: string): boolean {
@@ -1184,6 +1318,9 @@ export class HerdrSocket {
    * `typedAt`: when it was captured (markTyped), for typing that waited; see takesKey */
   sendInput(paneId: string, text: string, stop = false, automatic = false, secret = false, typedAt?: number): boolean {
     if (!this.takesKey(paneId, typedAt)) { this.traceProbeRefusal(); return false; }
+    // straight to the gateway, which confirms nothing: what a lost socket took is not held for review
+    const direct = this.attached.get(paneId)?.direct;
+    if (direct !== undefined) return direct.type(text, automatic);
     // a password's too: its input-result proves the pane took it, where a pong proves only that the bridge read it
     const id = !automatic && (!this.featuresKnown || this.features.has("input-receipt")) ? this.nextInput++ : undefined;
     try { this.rawSend({ type: "input", pane_id: paneId, text, ...(stop ? { stop: true } : {}), ...(automatic ? { automatic: true } : {}), ...(id !== undefined ? { id } : {}) }); } catch { return false; }
@@ -1491,6 +1628,7 @@ export class HerdrSocket {
     this.clearLiveness();
     this.connectionState = "closed";
     this.endedEarly = new WeakSet();
+    for (const state of this.attached.values()) state.direct?.close();
     if (this.wakeListening) {
       window.removeEventListener("online", this.onWake);
       window.removeEventListener("offline", this.onOffline);
@@ -1503,6 +1641,7 @@ export class HerdrSocket {
     this.socket = null;
     this.settleSubmits(DISCONNECTED);
     this.handlers.clear();
+    this.outputHandlers.clear();
     this.disconnectHandlers.clear();
     this.beforeReplayHandlers.clear();
   }

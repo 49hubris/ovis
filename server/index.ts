@@ -22,6 +22,7 @@ import { dirname, join } from "node:path";
 import type { PendingMessage, SessionSnapshot } from "../shared/protocol.ts";
 import { DEFAULT_PORT } from "../shared/protocol.ts";
 import { isLoopbackBind, lanExposed } from "./access.ts";
+import { gatewayKey, launcherPeer } from "./terminal-direct.ts";
 import { DeviceStore, folderTombstones, markBeforeMove, mergeAccountTombstones, readDeviceRegistry, type StoredDevice } from "./devices.ts";
 import { syncDirectory } from "./private-state.ts";
 import { PreferenceStore } from "./preferences.ts";
@@ -298,7 +299,13 @@ export function createServer(
   const bootId = process.env["OVIS_BOOT_ID"] || randomUUID();
   const orderSequence = new OrderSequence(bootId);
   const hostname = options.hostname ?? process.env["HOST"] ?? "127.0.0.1";
-  const ipv6Loopback = (options.ipv6Loopback ?? process.env["OVIS_IPV6_LOOPBACK"] === "1") && hostname === "127.0.0.1";
+  // behind the Rust launcher (docs/direct-terminal.md) the main listener is its private unix socket: HOST and PORT stay
+  // the public address the launcher holds, as every answer reports it
+  const listenUnix = process.env["OVIS_LISTEN_UNIX"] || undefined;
+  const directKey = gatewayKey(process.env["OVIS_TERMINAL_GATEWAY_KEY"], listenUnix !== undefined, process.platform);
+  // whoever holds the key mints tickets: nothing this server starts inherits it
+  delete process.env["OVIS_TERMINAL_GATEWAY_KEY"];
+  const ipv6Loopback = (options.ipv6Loopback ?? process.env["OVIS_IPV6_LOOPBACK"] === "1") && hostname === "127.0.0.1" && listenUnix === undefined;
   /** Empty token = gate disabled; every route then behaves exactly as it did before auth existed. */
   const token = options.token ?? process.env["OVIS_TOKEN"] ?? "";
   // A folder of another relay identity is another PC, not a source of rows, account state or pairings, Step 2 on or
@@ -577,7 +584,7 @@ export function createServer(
   const shownSnapshot = <S extends SessionSnapshot>(snapshot: S): S => options.bridgeOnly ? snapshot : snapshotWithoutHiddenTokens(herdrSidebar.get(), snapshot);
   const browserSnapshot = options.profile === "machine" ? <S extends SessionSnapshot>(snapshot: S): S => machineSnapshot(shownSnapshot(snapshot)) : shownSnapshot;
   let agentTools: AgentToolHub | null = null;
-  const core = createCore({ options: { ...options, acp, codexServers, stateDir, openCodeState, orderSequence, ...(options.profile === "machine" ? { herdrFailure: machineFailure } : {}), serverId: () => ovisRelay.serverId(), seenMoved: (from, to, renumber) => { void seen.moved(LOCAL_MACHINE, from, to, renumber).catch((error) => console.warn("seen: could not carry local reads:", error)); },
+  const core = createCore({ options: { ...options, acp, codexServers, stateDir, openCodeState, orderSequence, directTerminal: directKey !== null, ...(options.profile === "machine" ? { herdrFailure: machineFailure } : {}), serverId: () => ovisRelay.serverId(), seenMoved: (from, to, renumber) => { void seen.moved(LOCAL_MACHINE, from, to, renumber).catch((error) => console.warn("seen: could not carry local reads:", error)); },
     hookContextOf: (paneId, kind) => approvals.contextOf(paneId, kind),
     chatLeft: () => approvals.releaseUnwatched(),
     observeHookAgent: (paneId, kind) => approvals.observeContextAgent(paneId, kind),
@@ -623,24 +630,40 @@ export function createServer(
 
 
   const envPort = process.env["PORT"];
+  const publicPort = options.port ?? (envPort ? Number(envPort) : DEFAULT_PORT);
+  /** the main listener's port as every answer reports it: behind the launcher, the public one it holds */
+  const mainPort = (): number | undefined => listenUnix === undefined ? server.port : publicPort;
   const clientConnectionLog = new ClientConnectionLog();
   const socketContext = (bunServer: Bun.Server<SocketData>): ServerContext => ({
     requestIP: (request) => bunServer.requestIP(request),
     timeout: (request, seconds) => { bunServer.timeout(request, seconds); },
     upgrade: (request, options) => bunServer.upgrade(request, options),
-    get port() { return bunServer.port; },
+    get port() { return bunServer === server ? mainPort() : bunServer.port; },
     peer: { kind: "socket" },
     services,
   });
-  const server = Bun.serve<SocketData>({
-    port: options.port ?? (envPort ? Number(envPort) : DEFAULT_PORT),
-    hostname,
-    maxRequestBodySize: BUN_BODY_CEILING,
+  // the launcher's socket: only it connects, and the peer is the one it names (a request naming none is nobody known)
+  const launcherContext = (request: Request, bunServer: Bun.Server<SocketData>): ServerContext => {
+    const peer = launcherPeer(request.headers);
+    return { ...socketContext(bunServer), requestIP: () => peer, viaLauncher: peer !== null };
+  };
+  // made under 077, as the owner's socket below: this account alone connects. The path is the launcher's for the server
+  // it starts, and a file a killed one left would refuse the bind (EADDRINUSE)
+  if (listenUnix !== undefined) rmSync(listenUnix, { force: true });
+  const umask = listenUnix === undefined ? null : process.umask(0o077);
+  let server: Bun.Server<SocketData>;
+  try {
+    server = Bun.serve<SocketData>({
+      ...(listenUnix === undefined ? { port: publicPort, hostname } : { unix: listenUnix }),
+      maxRequestBodySize: BUN_BODY_CEILING,
 
-    fetch: (request, bunServer) => handleRequest(request, socketContext(bunServer)),
+      fetch: (request, bunServer) => handleRequest(request, listenUnix === undefined ? socketContext(bunServer) : launcherContext(request, bunServer)),
 
-    websocket: core.websocket,
-  });
+      websocket: core.websocket,
+    });
+  } finally {
+    if (umask !== null) process.umask(umask);
+  }
   let ipv6: Bun.Server<SocketData> | null = null;
   if (ipv6Loopback) {
     try {
@@ -668,7 +691,7 @@ export function createServer(
         unix: path, maxRequestBodySize: BUN_BODY_CEILING,
         // a request with no Host (HTTP/1.0) names no host at all: refused like any other that is not exactly localhost
         fetch: (request, bunServer) => request.headers.has("host")
-          ? handleRequest(request, { ...socketContext(bunServer), get port() { return server.port; }, ownerSocket: true })
+          ? handleRequest(request, { ...socketContext(bunServer), get port() { return mainPort(); }, ownerSocket: true })
           : machineUnauthorized(new URL(request.url, "http://localhost").pathname),
         websocket: core.websocket,
       });
@@ -779,7 +802,7 @@ export function createServer(
   const services: RequestServices = {
     checkAccountFreshness: () => accountCatchUp.checkFreshness(),
     runtimeMove: options.runtimeService ? moveService({
-      stateDir, port: server.port ?? DEFAULT_PORT, serving: runtime, facts: () => options.runtimeService?.facts(),
+      stateDir, port: mainPort() ?? DEFAULT_PORT, serving: runtime, facts: () => options.runtimeService?.facts(),
       lock: { path: moveLockPath(herdrSocketPath()) },
       stores: { codexHome: options.codexHome, opencodeDb: options.opencodeDb, hermesHome: options.hermesHome, piReader },
       holdsPending: core.holdsPending,
@@ -791,7 +814,7 @@ export function createServer(
       switchRuntime: () => { const answer = options.runtimeService!.request("herdr-core"); return answer.ok ? null : answer.message; },
       ...(options.herdrCoreInstaller ? { installer: options.herdrCoreInstaller } : {}),
     }) : null,
-    options, relay: ovisRelay, relayReceiptIds: new RelayReceiptIds(), hostname, token, bridgeToken, bootId, devices, joins, accountMailbox, accountIntroductions: new AccountIntroductions(Date.now, join(stateDir, "account-introductions.json")), accountHolds, safetyLog, catchUp, accountRows, preferences, herdrSidebar, identityOf, serveOnly, tailnetNodes, whoisNode: (address: string) => tailnet.node(address), portalGuards, shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, acp, cliProxyRoutes, usageLogin, usage, usageAccounts, systemSampler, fontsDir: join(stateDir, "fonts"), voice, memory, browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, portalStartup, recoveryReleases, lockSignal,
+    options, relay: ovisRelay, relayReceiptIds: new RelayReceiptIds(), hostname, token, bridgeToken, bootId, gatewayKey: directKey, devices, joins, accountMailbox, accountIntroductions: new AccountIntroductions(Date.now, join(stateDir, "account-introductions.json")), accountHolds, safetyLog, catchUp, accountRows, preferences, herdrSidebar, identityOf, serveOnly, tailnetNodes, whoisNode: (address: string) => tailnet.node(address), portalGuards, shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, acp, cliProxyRoutes, usageLogin, usage, usageAccounts, systemSampler, fontsDir: join(stateDir, "fonts"), voice, memory, browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, portalStartup, recoveryReleases, lockSignal,
     accountMove,
     get localConfirms() { return devices.screenApprovalActive() ? localConfirms : undefined; },
     get pendingRedemptions() { return devices.screenApprovalActive() ? pendingRedemptions : undefined; },
@@ -806,7 +829,7 @@ export function createServer(
     get portalStartupResult() { return portalStartupResult; },
   };
   if (restamp.problem === undefined) {
-    ovisRelay.resume(services, server.port ?? DEFAULT_PORT);
+    ovisRelay.resume(services, mainPort() ?? DEFAULT_PORT);
   }
   accountMove?.resume();
   accountMailbox.start();
@@ -826,7 +849,7 @@ export function createServer(
           hostname: address, port, maxRequestBodySize: BUN_BODY_CEILING, tls: { cert: certificate.cert, key: certificate.key },
           fetch: (request, bunServer) => privateLanPeer(bunServer.requestIP(request)?.address)
             // the port is the main listener's: Portal and /api/access route plain http to it, never to this TLS one
-            ? handleRequest(request, { ...socketContext(bunServer), get port() { return server.port; }, lanHttps: true })
+            ? handleRequest(request, { ...socketContext(bunServer), get port() { return mainPort(); }, lanHttps: true })
             : new Response("forbidden", { status: 403 }),
           websocket: core.websocket,
         });
@@ -845,7 +868,7 @@ export function createServer(
     options.portal.authorize(portalGuards);
     let resume: Promise<void>;
     try {
-      resume = options.portal.resume({ port: server.port ?? DEFAULT_PORT, ...portalGuards() });
+      resume = options.portal.resume({ port: mainPort() ?? DEFAULT_PORT, ...portalGuards() });
     } catch (error) {
       resume = Promise.reject(error);
     }
@@ -859,8 +882,8 @@ export function createServer(
 
   // the app's SSH tunnel reaches a bridge on the PC's 127.0.0.1 only (#1960)
   const target = options.registerBridge ? relayTarget(hostname) : null;
-  const relay = target ? loopbackRelay(target, server.port ?? 0) : null;
-  const registration = options.registerBridge ? registerBridge(relay?.port ?? server.port ?? 0, bridgeToken, recoverySocket ? { recoverSocket: recoverySocket.path } : {}) : null;
+  const relay = target ? loopbackRelay(target, mainPort() ?? 0) : null;
+  const registration = options.registerBridge ? registerBridge(relay?.port ?? mainPort() ?? 0, bridgeToken, recoverySocket ? { recoverSocket: recoverySocket.path } : {}) : null;
 
   const releaseOpenCodeNative = holdOpenCodeNative();
   const releaseFilePool = holdFilePool();
@@ -888,7 +911,7 @@ export function createServer(
 
   return {
     context: socketContext(server),
-    port: server.port ?? 0,
+    port: mainPort() ?? 0,
     hostname,
     lanHttps,
     statusReady: Promise.all([collector.ready, collector.structureReady]).then(() => undefined),

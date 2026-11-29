@@ -887,7 +887,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       // bridge marked `replay` (the screen from before this attach) is presentation history, and a
       // copy request in it was answered when it was new. The flag holds from the frame's write
       // until its callback; xterm's own parser state says whether a replayed OSC is still open.
-      const outputFrames: { data: string; replay: boolean; view?: boolean; done?: () => void; acknowledge?: () => void; mode?: { pane: string; generation: number; lifetime: number }; seq: number }[] = [];
+      const outputFrames: { data: string | Uint8Array; replay: boolean; view?: boolean; done?: () => void; acknowledge?: () => void; mode?: { pane: string; generation: number; lifetime: number }; seq: number }[] = [];
       let writingOutput = false;
       let parsingReplay = false;
       // a hidden tab's view parsed on its return (resume): what it drew is history, and a query in it
@@ -982,7 +982,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         frame.acknowledge = undefined;
         acknowledge?.();
       };
-      const writeOutput = (data: string, replay = false, done?: () => void, view = false, acknowledge?: () => void, mode?: { pane: string; generation: number; lifetime: number }): void => {
+      const writeOutput = (data: string | Uint8Array, replay = false, done?: () => void, view = false, acknowledge?: () => void, mode?: { pane: string; generation: number; lifetime: number }): void => {
         const frame = { data, replay, view, done, acknowledge, mode, seq: ++framesReceived };
         outputFrames.push(frame);
         if (!writingOutput) writeNextOutput();
@@ -1285,6 +1285,67 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       };
       const editor = term.textarea;
       editor?.addEventListener("input", noteRefusedText, true);
+      // the pane's output, from the bridge's attach (pty-data) or its direct terminal (bytes): appended, never repainted,
+      // so xterm keeps the screen and selection
+      const takeOutput = ({ owner, data, replay, acknowledge, stream }: { owner: string; data: string | Uint8Array; replay: boolean; acknowledge: (() => void) | undefined; stream?: string }): void => {
+        if (owner !== paneRef.current || releasedRef.current) return;
+        if (chatMountedRef.current) chatOutputRef.current?.();
+        if (replay && recoveringPane === owner) {
+          if (joinReplay) joinReplay = false;
+          else if (rejoin) {
+            invalidateArrowModes();
+            endRecovery();
+            outputLifetime++;
+          }
+        }
+        const generation = outputGeneration;
+        const lifetime = outputLifetime;
+        const target = outputTargetRef.current;
+        const gridMatches = (): boolean => {
+          const shared = sharedGridRef.current;
+          return shared === null || (shared.cols === term.cols && shared.rows === term.rows);
+        };
+        const stamp = frameGateRef.current.enqueue(data, gridMatches());
+        writeOutput(data, replay, () => {
+          if (disposed) return;
+          if (paneRef.current !== owner || generation !== outputGeneration) {
+            modifyOtherKeysRef.current = 0;
+            return;
+          }
+          if (lifetime === outputLifetime && recoveringPane !== owner) {
+            if (presentedRef.current) releaseViews();
+            setOutputReady(true);
+            setParsedTarget(target);
+          }
+          followCursor();
+          // A masked prompt does not close the grid: a desktop answers it there, as in any terminal,
+          // and the masked input stands by for a phone (#1031). onData keeps what is typed then out
+          // of every draft.
+          // Read at a whole frame only: herdr hides the cursor, draws its rows and places the cursor last, so a
+          // chunk that ends inside a frame has the cursor wherever drawing stopped. Read there, the prompt would
+          // seem to ask no more, and the field would leave with what was typed in it
+          // A herdr-core pane's stream is the program's own bytes, with no frame of herdr's to wait for: a program
+          // that opened a synchronized update and never closed it (a TUI killed mid-draw, `cat` of a raw log)
+          // would leave every later chunk inside one, and a later prompt unread
+          wholeFrameOf = stamp.boundary || socket.hasTerminalHistory() ? owner : null;
+          if (wholeFrameOf !== null) {
+            const prompt = secretScreen.read(owner);
+            secretRef.current = prompt;
+            if (promptUnknownFor === owner && lifetime === outputLifetime && recoveringPane !== owner) promptUnknownFor = null;
+            showSecret(owner, prompt);
+          }
+          term.options.disableStdin = observeRef.current || heldRef.current;
+          if (frameGateRef.current.settle(stamp, lifetime === outputLifetime && recoveringPane !== owner && gridMatches())) {
+            onInputRowFrameRef.current();
+            if (typeof __HERDR_TEST_HOOKS__ === "boolean" && __HERDR_TEST_HOOKS__ && stamp.synchronized && stream !== undefined) {
+              // The write callback has parsed the complete synchronized update in this xterm grid.
+              host.dispatchEvent(new CustomEvent("ovis:test-terminal-frame", { bubbles: true,
+                detail: { pane: owner, cols: term.cols, rows: term.rows, replay, stream } }));
+            }
+          }
+        }, false, acknowledge, { pane: owner, generation, lifetime });
+      };
+      const offDirectOutput = socket.onDirectOutput((owner, data, acknowledge) => takeOutput({ owner, data, replay: false, acknowledge }));
       const off = session.on((message, sent) => {
         onServerMessageRef.current?.(message);
         if (rereadHerdrUi) {
@@ -1337,65 +1398,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           }
         }
         if (message.type === "pty-data") {
-          if (message.pane_id !== paneRef.current || releasedRef.current) return;
-          if (chatMountedRef.current) chatOutputRef.current?.();
-          // raw pty bytes: append, never repaint, so xterm keeps the screen and selection
-          const acknowledge = socket.outputAcknowledgement(message);
-          const owner = message.pane_id;
-          if (message.replay === true && recoveringPane === owner) {
-            if (joinReplay) joinReplay = false;
-            else if (rejoin) {
-              invalidateArrowModes();
-              endRecovery();
-              outputLifetime++;
-            }
-          }
-          const generation = outputGeneration;
-          const lifetime = outputLifetime;
-          const target = outputTargetRef.current;
-          const gridMatches = (): boolean => {
-            const shared = sharedGridRef.current;
-            return shared === null || (shared.cols === term.cols && shared.rows === term.rows);
-          };
-          const stamp = frameGateRef.current.enqueue(message.data, gridMatches());
-          writeOutput(message.data, message.replay === true, () => {
-            if (disposed) return;
-            if (paneRef.current !== owner || generation !== outputGeneration) {
-              modifyOtherKeysRef.current = 0;
-              return;
-            }
-            if (lifetime === outputLifetime && recoveringPane !== owner) {
-              if (presentedRef.current) releaseViews();
-              setOutputReady(true);
-              setParsedTarget(target);
-            }
-            followCursor();
-            // A masked prompt does not close the grid: a desktop answers it there, as in any terminal,
-            // and the masked input stands by for a phone (#1031). onData keeps what is typed then out
-            // of every draft.
-            // Read at a whole frame only: herdr hides the cursor, draws its rows and places the cursor last, so a
-            // chunk that ends inside a frame has the cursor wherever drawing stopped. Read there, the prompt would
-            // seem to ask no more, and the field would leave with what was typed in it
-            // A herdr-core pane's stream is the program's own bytes, with no frame of herdr's to wait for: a program
-            // that opened a synchronized update and never closed it (a TUI killed mid-draw, `cat` of a raw log)
-            // would leave every later chunk inside one, and a later prompt unread
-            wholeFrameOf = stamp.boundary || socket.hasTerminalHistory() ? owner : null;
-            if (wholeFrameOf !== null) {
-              const prompt = secretScreen.read(owner);
-              secretRef.current = prompt;
-              if (promptUnknownFor === owner && lifetime === outputLifetime && recoveringPane !== owner) promptUnknownFor = null;
-              showSecret(owner, prompt);
-            }
-            term.options.disableStdin = observeRef.current || heldRef.current;
-            if (frameGateRef.current.settle(stamp, lifetime === outputLifetime && recoveringPane !== owner && gridMatches())) {
-              onInputRowFrameRef.current();
-              if (typeof __HERDR_TEST_HOOKS__ === "boolean" && __HERDR_TEST_HOOKS__ && stamp.synchronized && message.flow) {
-                // The write callback has parsed the complete synchronized update in this xterm grid.
-                host.dispatchEvent(new CustomEvent("ovis:test-terminal-frame", { bubbles: true,
-                  detail: { pane: owner, cols: term.cols, rows: term.rows, replay: message.replay === true, stream: message.flow.stream_id } }));
-              }
-            }
-          }, false, acknowledge, { pane: owner, generation, lifetime });
+          takeOutput({ owner: message.pane_id, data: message.data, replay: message.replay === true, acknowledge: socket.outputAcknowledgement(message), ...(message.flow ? { stream: message.flow.stream_id } : {}) });
         } else if (message.type === "watch-data") {
           if (message.pane_id !== paneRef.current || !releasedRef.current || !watchingRef.current) return;
           if (!presentedRef.current) {
@@ -2748,6 +2751,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         host.removeEventListener("dragover", onDragOver);
         host.removeEventListener("drop", onDrop);
         offDisconnect();
+        offDirectOutput();
         editor?.removeEventListener("input", noteRefusedText, true);
         outputFrames.length = 0;
         parsingReplay = false;

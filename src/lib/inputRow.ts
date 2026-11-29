@@ -114,12 +114,13 @@ export class FrameGate {
     this.paramSub = false;
   }
 
-  enqueue(data: string, geometry: boolean): FrameStamp {
+  /** `data` as text, or as a direct terminal's bytes: only ASCII is read, which UTF-8 keeps as it is */
+  enqueue(data: string | Uint8Array, geometry: boolean): FrameStamp {
     let syncWhole = false;
     let paintWhole = false;
     let stalePaintClose = false;
     for (let i = 0; i < data.length; i++) {
-      const code = data.charCodeAt(i);
+      const code = typeof data === "string" ? data.charCodeAt(i) : data[i]!;
       if (code === 0x18) {
         this.resetParser();
         this.parse = "can";

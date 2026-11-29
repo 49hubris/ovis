@@ -11,6 +11,11 @@
 //! The server talks to it over a loopback TCP connection the launcher opens for each start
 //! (OVIS_LAUNCHER_CHANNEL, OVIS_LAUNCHER_TOKEN; server/launcher-channel.ts): one JSON object per line,
 //! the same messages on every OS.
+//!
+//! With OVIS_DIRECT_TERMINAL=1 (not on Windows) it also stands in front of the server: see direct/mod.rs.
+
+#[cfg(unix)]
+mod direct;
 
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -273,6 +278,8 @@ struct Launcher {
     active: Release,
     /// told to every server started on the release an update failed to replace, until the next update
     notice: Option<String>,
+    #[cfg(unix)]
+    direct: Option<direct::Direct>,
 }
 
 impl Launcher {
@@ -312,6 +319,10 @@ impl Launcher {
             None => command.env_remove("OVIS_UPDATE_NOTICE"),
         };
         platform::no_window(&mut command);
+        #[cfg(unix)]
+        if let Some(direct) = &self.direct {
+            direct.prepare(&mut command)?;
+        }
         let child = command.spawn().map_err(|error| format!("the server did not start: {error}"))?;
         let closed = Arc::new(AtomicBool::new(false));
         {
@@ -452,6 +463,13 @@ impl Launcher {
                 Some(id) => Some(self.restart_for_runtime(bridge, id)),
                 None => Some(bridge),
             },
+            Some("terminal-revoke") => {
+                #[cfg(unix)]
+                if let Some(direct) = &self.direct {
+                    direct.revoke();
+                }
+                Some(bridge)
+            }
             Some("activate") => match self.checked_release(message.get("release")) {
                 Ok(next) => Some(self.activate(bridge, next, message.get("release").cloned().unwrap_or(Value::Null))),
                 Err(error) => {
@@ -521,7 +539,7 @@ impl Launcher {
             .iter()
             .filter(|(from, value)| *from == replaced && value.get("type").and_then(Value::as_str) == Some("runtime-restart"))
             .filter_map(|(_, value)| value.get("id").and_then(Value::as_str).map(str::to_owned))
-            .last();
+            .next_back();
         self.pending.retain(|(from, _)| *from != replaced);
         match outcome {
             Ok(mut started) => {
@@ -734,9 +752,23 @@ fn main() {
         Err(fs::TryLockError::WouldBlock) => fail("A managed server is already running for this checkout and port."),
         Err(fs::TryLockError::Error(error)) => fail(&format!("The lock {} cannot be taken: {error}", plan.lock.display())),
     }
+    // the public address is taken before any server starts, which would otherwise take it
+    #[cfg(unix)]
+    let direct = direct::Direct::start(&plan.state_dir).unwrap_or_else(|error| fail(&error));
     let (sender, events) = mpsc::channel();
     let active = plan.release.clone();
-    let launcher = Launcher { plan, plan_command: args, events, sender, generation: 0, pending: VecDeque::new(), active, notice: None };
+    let launcher = Launcher {
+        plan,
+        plan_command: args,
+        events,
+        sender,
+        generation: 0,
+        pending: VecDeque::new(),
+        active,
+        notice: None,
+        #[cfg(unix)]
+        direct,
+    };
     // the lock lives as long as this process: the OS lets go of it when the process ends, however it ends
     let _lock = lock;
     launcher.run()

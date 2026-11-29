@@ -230,8 +230,10 @@ interface PaneView {
   next?: { cols: number; rows: number };
 }
 
-export function createConnections({ clients, present, pending, devices, detachClaimed, dropClaims, startWatch = (options) => new PaneWatch(options) }: {
+export function createConnections({ clients, present, pending, devices, detachClaimed, dropClaims, authorityEnded, startWatch = (options) => new PaneWatch(options) }: {
   clients: Set<Client>;
+  /** told when a live connection's access ends (its device revoked or demoted, the gate closed, a lock): the direct terminal's sockets go too */
+  authorityEnded?: () => void;
   present: Set<Client>;
   pending: Pick<PendingInputs<Client, unknown>, "close">;
   devices: DeviceStore;
@@ -388,6 +390,8 @@ export function createConnections({ clients, present, pending, devices, detachCl
       case "gated": {
         const why = reason === "gated" ? "Pairing required" : "Device access revoked";
         if (reason === "gated") state.gated = true;
+        // one refused as it opens held no terminal: telling then would end every other browser's at each retry
+        if (clients.has(client)) authorityEnded?.();
         state.revoked = true;
         state.closing = true;
         killWatches(client);

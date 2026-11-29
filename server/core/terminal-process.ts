@@ -202,6 +202,21 @@ export function paneGrid(snapshot: Pick<SessionSnapshot, "layouts">, pane: Pick<
   return rect ? { width: rect.width, height: rect.height } : null;
 }
 
+/** The terminal an attach of `paneId` streams, and the pane's grid; the direct terminal's ticket names the same one (server/terminal-direct.ts). */
+export async function terminalInfoFor(paneId: string, timeoutMs?: number): Promise<{ terminalId: string; rect: { width: number; height: number } | null }> {
+  const snapshot = await sessionSnapshot(undefined, timeoutMs);
+  const pane = snapshot.panes.find((candidate) => candidate.pane_id === paneId);
+  if (!pane) throw new HerdrError("pane_not_found", `pane ${paneId} not found`);
+  // herdr (0.9.3+) could not restore it after a restart: its terminal has no process
+  // and an attach would only die with "not found".
+  if (pane.restore_error) throw new HerdrError("pane_not_restored", pane.restore_error, false, true);
+  const terminalId = (pane as HerdrPane & { terminal_id?: string }).terminal_id;
+  if (!terminalId) throw new HerdrError("no_terminal", `pane ${paneId} has no terminal`);
+  // the pane's grid as the operator's layout holds it: an observe connection must
+  // create the pty at THIS size, never at the observer's own viewport
+  return { terminalId, rect: paneGrid(snapshot, pane as HerdrPane) };
+}
+
 export function createSpawnAttachment({ attachments, retiringAttachments, terminalAttach, nativeControl, isStopped, closeAttachment, broadcast, sendOutput, reconcileOutput, holdPendingPane, inputReady, holdFor, heldRetry, retryFor, relookupFor, herdrFailure }: {
   nativeControl?: (socket: string) => Promise<string | null>;
   herdrFailure?: HerdrFailureView;
@@ -220,20 +235,6 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
   retryFor: number;
   relookupFor: number;
 }) {
-  async function terminalInfoFor(paneId: string, timeoutMs?: number): Promise<{ terminalId: string; rect: { width: number; height: number } | null }> {
-    const snapshot = await sessionSnapshot(undefined, timeoutMs);
-    const pane = snapshot.panes.find((candidate) => candidate.pane_id === paneId);
-    if (!pane) throw new HerdrError("pane_not_found", `pane ${paneId} not found`);
-    // herdr (0.9.3+) could not restore it after a restart: its terminal has no process
-    // and an attach would only die with "not found".
-    if (pane.restore_error) throw new HerdrError("pane_not_restored", pane.restore_error, false, true);
-    const terminalId = (pane as HerdrPane & { terminal_id?: string }).terminal_id;
-    if (!terminalId) throw new HerdrError("no_terminal", `pane ${paneId} has no terminal`);
-    // the pane's grid as the operator's layout holds it: an observe connection must
-    // create the pty at THIS size, never at the observer's own viewport
-    return { terminalId, rect: paneGrid(snapshot, pane as HerdrPane) };
-  }
-
   async function spawnAttachment(paneId: string, cols: number, rows: number, forObserver: boolean): Promise<PaneAttachment> {
     await retiringAttachments.get(paneId);
     const mirrored = !(await terminalAttach());

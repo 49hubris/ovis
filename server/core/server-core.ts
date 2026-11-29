@@ -9,6 +9,7 @@ import { capabilities } from "../runtime/capabilities.ts";
 import type { PreferenceStore } from "../preferences.ts";
 import { type OmpLookups, OpenCodePromptState, shownPromptText } from "../prompt.ts";
 import { attachableIdentity, sidecarAvailable } from "../pty/sidecar.ts";
+import { revokeDirectTerminals } from "../terminal-direct.ts";
 import type { UsageLoginService } from "../usage-login.ts";
 import type { UsageService } from "../usage.ts";
 import { claudeBoxReads, createSubmitText } from "./composer.ts";
@@ -33,6 +34,8 @@ type CoreOptions = Parameters<typeof createTerminalRegistry>[0]["options"] & Par
     attachRelookupForMs?: number;
     attachHoldMs?: number;
     accountOpensAll?: boolean;
+    /** the launcher's terminal gateway streams this server's herdr-core panes (server/terminal-direct.ts) */
+    directTerminal?: boolean;
   };
 
 export function createCore({ options, devices, preferences, usage, usageLogin, browserSnapshot, TYPED_SETTLE_MS, KEY_SETTLE_MS, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, DRAFT_CLEAR_WAIT_MS, DRAFT_CLEAR_POLL_MS }: {
@@ -86,6 +89,7 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
     if (child.client.status === "unknown") holdPendingPane(child.terminal, { code: "input_not_ready", message: "The ACP connection changed; review the pending message before sending" });
   });
   const { mayType, chatConnected, authorizeSocket, admit, setRole, watchPane, unwatchPane, killWatches, end } = createConnections({ clients, present, pending: { close: closeConnection }, devices, detachClaimed,
+    ...(options.directTerminal === true ? { authorityEnded: revokeDirectTerminals } : {}),
     dropClaims: (client) => { dropClaims(client); promptWatch.drop(client); } });
   const { push, alertWebhook, omo, gjc, letta, claudeAgents, opencodeAgents, taskAgents, plans, clientSnapshot, deliverySnapshot, currentHerdrLifetime, queueHeld, countVisit, machines, broadcastAll, logPushError, collector, waitTimer, hookTurn, contextChanged } = createStatusHub({ options, devices, preferences, clients, present, pending, drainPending, holdPendingPane, usage, usageLogin,
     // the messages first: the old ID's terminal closing holds what it still leases
@@ -94,6 +98,7 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
     chatLeft: options.chatLeft,
     herdrFailure: options.herdrFailure,
     accountEnabled: options.accountOpensAll,
+    directTerminal: () => options.directTerminal === true && capabilities().attach === "hc",
     clients, present, stopped: () => stopped, admit, setRole: (client, mode) => { setRole(client, mode); if (mode === "observe") releaseFit(client); }, watchable: () => capabilities().attach === "pty-cli", terminalHistory: () => capabilities().attach !== "pty-cli", terminalModes: () => capabilities().attach === "hc", watchPane, unwatchPane, end, holdPending, attachments, clientSnapshot, herdrLifetime: currentHerdrLifetime, browserSnapshot, countVisit, drainOutput,
     notices: { replay: (deviceId) => devices.noticeReplay(deviceId), seen: (deviceId, seq) => devices.noticeSeen(deviceId, seq), block: (record, onApplied) => devices.applyBlock(record, "session", onApplied), open: id => devices.openNotices().find(n => n.id === id), mayAnswer: (caller, id) => devices.mayAnswerNotice(caller, id), decide: (id, replay) => devices.decideNotice(id, replay), itsMe: (deviceId, id, provedKey) => devices.itsMe(deviceId, id, provedKey) },
     // each frame type by name, with the handler of the module that owns it: anything else on a frame object never

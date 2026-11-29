@@ -9,6 +9,7 @@ import { handleIntegrationsRequest } from "./integrations-routes.ts";
 import type { OrderSequence } from "./order-sequence.ts";
 import type { HealthAuth, ObservedIngress, SecuritySummary, SessionSnapshot } from "../shared/protocol.ts";
 import { DEFAULT_PORT } from "../shared/protocol.ts";
+import { DIRECT_TERMINAL_PATH } from "../shared/direct-terminal.ts";
 import type { Machine } from "../shared/machines.ts";
 import { authClient, deviceAuthorizationValue, deviceCookieValue, bearerMatches, handleAuthRequest, isAuthenticated, isSecureRequest, parseCookies, presentedToken, presentedTokenHeld, recordPresentedTokenFailure, requiresAuth, unauthorizedJson } from "./auth.ts";
 import { bindScope, cameThroughProxy, decideAccess, decideMachineAccess, forwardingHeaders, inTailnet, isLoopbackAddress, isServeOwnerRequest, lanExposed, machineForwardingHeaders, observedIngress, ownerAccess } from "./access.ts";
@@ -100,6 +101,7 @@ import type { UsageLoginService } from "./usage-login.ts";
 import type { UsageService } from "./usage.ts";
 import type { VoiceService } from "./voice.ts";
 import type { MemoryStore } from "./memory/store.ts";
+import { type GatewayKey, handleDirectTerminalRequest } from "./terminal-direct.ts";
 
 type PortalStartup = { ok: true } | { ok: false; error: unknown };
 
@@ -112,6 +114,8 @@ export interface RequestServices {
   readonly token: string;
   readonly bridgeToken: string;
   readonly bootId: string;
+  /** the launcher's key for its terminal gateway's tickets (server/terminal-direct.ts); null without the direct terminal */
+  readonly gatewayKey: GatewayKey | null;
   readonly devices: DeviceStore;
   /** the joins no window of this PC has seen yet (server/join-notices.ts) */
   readonly joins: JoinNotices;
@@ -205,6 +209,12 @@ export interface ServerContext {
    * and its wrong tokens share one budget with every other peer there.
    */
   readonly lanHttps?: boolean;
+  /**
+   * The request came through the Rust launcher to this server's private unix listener, which named its peer
+   * (`x-ovis-peer`, server/terminal-direct.ts): set by the server for that listener alone. Only such a browser reaches
+   * the launcher's terminal gateway.
+   */
+  readonly viaLauncher?: boolean;
 }
 
 /** the tailscale CLI this server reads and, for its own window, runs: the one it was handed (tests), else this PC's */
@@ -444,7 +454,9 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   // rights, and sends one mutation: its own link, which makes it a device (server/account/routes.ts). Its relay
   // session refuses it every other call but the read of its own account status (server/relay/session.ts)
   const ownLink = relayPeer?.provisional === true && request.method === "POST" && pathname === "/api/account/link";
-  if (readOnly && (fileRead || directoryListing || repositoryDiff || pullRequest || sessionHistory || commandRows || paneFiles || pluginRun || worktreeList || pairingDigits || mutating && !ownPreferences && !ownLink)) {
+  // a watching device asks for a terminal it may only watch: its ticket observes (server/terminal-direct.ts)
+  const directTerminal = pathname === DIRECT_TERMINAL_PATH;
+  if (readOnly && (fileRead || directoryListing || repositoryDiff || pullRequest || sessionHistory || commandRows || paneFiles || pluginRun || worktreeList || pairingDigits || mutating && !ownPreferences && !ownLink && !directTerminal)) {
     setRequestRoute("watch-refusal");
     return jsonResponse({ error: { code: "read_only", message: "this device can only watch" } }, 403);
   }
@@ -1107,6 +1119,11 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
       return jsonResponse({ ok: true, child_id: child.id, ...receipt });
     } catch { return badRequest("hold_changed", "The keeper could not confirm that operation."); }
   }
+  if (directTerminal) {
+    setRequestRoute(pathname);
+    return handleDirectTerminalRequest(request, { key: ctx.services.gatewayKey, viaLauncher: relayPeer === undefined && ctx.viaLauncher === true, watchOnly: readOnly });
+  }
+
   if (pathname.startsWith("/api/pane/prompt")) {
     try {
       const response = await handlePromptRequest(request, url, { serialize, codexHome: options.codexHome, claudeTranscript: (paneId) => claudeAgents.sessionOf(paneId)?.path ?? null, readOnly, openCodeStateDir: options.openCodeStateDir, openCodeState, approvals, ...(acp ? { acp } : {}), ...(options.telemetry ? { onAnswering: (paneId: string) => options.telemetry!.answering(paneId) } : {}) });

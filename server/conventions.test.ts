@@ -458,6 +458,7 @@ describe("test servers", () => {
     "server/copilot.contract.test.ts": { calls: 1, why: "node's net.createServer, inside the text of the stand-in Copilot script" },
     "server/device-access.contract.test.ts": { calls: 1, why: "the default state folder, under an XDG_CONFIG_HOME the test made" },
     "server/ipv6-loopback.contract.test.ts": { calls: 1, why: "a port the test took itself, to see the start fail" },
+    "server/terminal-direct.test.ts": { calls: 1, why: "behind the launcher's unix socket nothing binds the port: it is the public one the server reports" },
   };
 
   function closing(code: string, open: number): number {

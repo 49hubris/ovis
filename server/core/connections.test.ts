@@ -17,7 +17,7 @@ import type { MachineEvent } from "../../shared/machines.ts";
 import { LockSignal, untilLockFrom } from "../lock-boundary.ts";
 import { backlog, type Client, connectionData, connectionOf, createConnections, send, setMachineEvents } from "./connections.ts";
 
-function harness({ deviceId, readOnly = false, relay, revokedAlready = false, store, machineEvents, open = false }: { deviceId?: string; readOnly?: boolean; relay?: MachineRelay; revokedAlready?: boolean; store?: DeviceStore; open?: boolean; machineEvents?: MachineEventDocument } = {}) {
+function harness({ deviceId, readOnly = false, relay, revokedAlready = false, store, machineEvents, open = false, authorityEnded }: { deviceId?: string; readOnly?: boolean; relay?: MachineRelay; revokedAlready?: boolean; store?: DeviceStore; open?: boolean; machineEvents?: MachineEventDocument; authorityEnded?: () => void } = {}) {
   const log: string[] = [];
   const revocations: (() => void)[] = [];
   const devices = store ?? {
@@ -38,7 +38,7 @@ function harness({ deviceId, readOnly = false, relay, revokedAlready = false, st
   const clients = new Set<Client>([client]);
   const present = new Set<Client>([client]);
   const connections = createConnections({
-    clients, present, pending, devices,
+    clients, present, pending, devices, authorityEnded,
     detachClaimed: () => log.push("detach claimed"),
     dropClaims: () => log.push("drop claims"),
   });
@@ -466,6 +466,18 @@ it("a revoke ends the connection with 1008 and leaves its pending input to the s
   expect(() => authorizeSocket(client)).toThrow("this device's access was revoked");
   end(client, "closed");
   expect(log.slice(3)).toEqual(["unwatch device", "pending closed", "detach claimed", "drop claims"]);
+});
+
+it("tells the direct terminal's gateway when a live connection's access ends, never for one refused as it opens", () => {
+  const told: string[] = [];
+  const live = harness({ deviceId: "phone", authorityEnded: () => told.push("live") });
+  expect(live.admit(live.client)).toBe(true);
+  live.revoke();
+  // socket.ts adds a connection to the clients only once it is admitted
+  const refused = harness({ deviceId: "phone", revokedAlready: true, authorityEnded: () => told.push("refused") });
+  refused.clients.delete(refused.client);
+  expect(refused.admit(refused.client)).toBe(false);
+  expect(told).toEqual(["live"]);
 });
 
 it("does not admit a device that was revoked before its socket opened", () => {
