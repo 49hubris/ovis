@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder};
 
@@ -124,6 +124,10 @@ fn start_server(app: &AppHandle) -> Result<String, String> {
     let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
     fs::create_dir_all(data.join("logs")).map_err(|e| e.to_string())?;
     let log = Arc::new(Mutex::new(OpenOptions::new().create(true).append(true).open(data.join("logs/ovis.log")).map_err(|e| e.to_string())?));
+    let started = Instant::now();
+    let step = |what: &str| {
+        let _ = writeln!(log.lock().unwrap(), "[desktop] +{} ms {what}", started.elapsed().as_millis());
+    };
 
     let hc = install_core(&payload.join(format!("bin/herdr-core{EXE}")), &data.join("bin"))?;
     let port = pick_port(&data.join("port"));
@@ -133,6 +137,7 @@ fn start_server(app: &AppHandle) -> Result<String, String> {
     if !core.status.success() {
         return Err(format!("herdr-core did not start: {}", String::from_utf8_lossy(&core.stderr)));
     }
+    step("herdr-core runs");
 
     let server_dir = payload.join("server");
     let mut child = Command::new(server_dir.join(format!("ovis-server{EXE}")))
@@ -145,11 +150,14 @@ fn start_server(app: &AppHandle) -> Result<String, String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("the Ovis server: {e}"))?;
+    step("server started");
     let (sender, receiver) = mpsc::channel();
     pipe_to_log(child.stdout.take().unwrap(), log.clone(), Some(sender));
-    pipe_to_log(child.stderr.take().unwrap(), log, None);
+    pipe_to_log(child.stderr.take().unwrap(), log.clone(), None);
     app.state::<Shell>().server.lock().unwrap().replace(child);
-    receiver.recv_timeout(Duration::from_secs(60)).map_err(|_| "the Ovis server did not answer within 60 s".to_string())
+    let url = receiver.recv_timeout(Duration::from_secs(60)).map_err(|_| "the Ovis server did not answer within 60 s".to_string())?;
+    step("server listens");
+    Ok(url)
 }
 
 fn main() {
