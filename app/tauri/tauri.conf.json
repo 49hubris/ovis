@@ -1,0 +1,16 @@
+{
+  "productName": "Ovis",
+  "version": "0.0.0",
+  "identifier": "sh.ovis.desktop.tauri",
+  "build": { "frontendDist": "dist" },
+  "app": {
+    "windows": [],
+    "security": { "csp": null }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "icon": ["../assets/icon-only.png"],
+    "resources": {}
+  }
+}
