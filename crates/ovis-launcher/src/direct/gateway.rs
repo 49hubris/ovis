@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use sha1::{Digest, Sha1};
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::watch;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig};
@@ -28,7 +29,6 @@ const REVOKED: u16 = 4401;
 const GONE: u16 = 4404;
 const CLOSE_WITHIN: Duration = Duration::from_secs(2);
 
-type Socket = WebSocketStream<TokioIo<hyper::upgrade::Upgraded>>;
 
 pub fn open(mut request: Request<Incoming>, shared: &Arc<Shared>) -> Response<Body> {
     let headers = request.headers();
@@ -43,6 +43,9 @@ pub fn open(mut request: Request<Incoming>, shared: &Arc<Shared>) -> Response<Bo
     let (Some(cols), Some(rows)) = (grid("cols"), grid("rows")) else {
         return respond(StatusCode::BAD_REQUEST, "cols and rows must be integers in 1..1000");
     };
+    // watched before the ticket is checked: a revoke between the two would otherwise count as seen, and leave open
+    // the socket of a ticket checked just before it
+    let revoked = shared.revoke.subscribe();
     let checked = shared.tickets.lock().map_err(|_| ()).and_then(|mut tickets| tickets.check(field("ticket").unwrap_or(""), now_ms()).map_err(|_| ()));
     let Ok(ticket) = checked else {
         return respond(StatusCode::UNAUTHORIZED, "the terminal ticket is not valid");
@@ -52,7 +55,6 @@ pub fn open(mut request: Request<Incoming>, shared: &Arc<Shared>) -> Response<Bo
     digest.update(b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
     let accept = STANDARD.encode(digest.finalize());
     let upgrading = hyper::upgrade::on(&mut request);
-    let revoked = shared.revoke.subscribe();
     tokio::spawn(async move {
         let Ok(upgraded) = upgrading.await else { return };
         let config = WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE_BYTES)).max_frame_size(Some(MAX_MESSAGE_BYTES));
@@ -77,7 +79,7 @@ enum End {
     Close(u16),
 }
 
-async fn relay(mut socket: Socket, ticket: Ticket, (cols, rows): (u16, u16), mut revoked: watch::Receiver<u64>) {
+async fn relay<S: AsyncRead + AsyncWrite + Unpin>(mut socket: WebSocketStream<S>, ticket: Ticket, (cols, rows): (u16, u16), mut revoked: watch::Receiver<u64>) {
     let attach = Attach { socket: &ticket.socket, terminal: &ticket.terminal, cols, rows, observe: ticket.observe };
     let (mut core, early) = match Core::attach(&attach).await {
         Ok(attached) => attached,
@@ -105,7 +107,12 @@ async fn relay(mut socket: Socket, ticket: Ticket, (cols, rows): (u16, u16), mut
         None => loop {
             let step = tokio::select! {
                 frame = core.next() => from_core(frame.ok().flatten(), &mut session, &mut core, &mut socket).await,
-                message = socket.next() => from_browser(message.and_then(Result::ok), &mut session, &mut core, &mut socket).await,
+                message = socket.next() => match message {
+                    Some(Ok(message)) => from_browser(message, &mut session, &mut core, &mut socket).await,
+                    // the browser's connection ended or broke without a close frame (a killed tab, a dropped network):
+                    // after its error the stream only answers None, at once, so looping on would never yield again
+                    Some(Err(_)) | None => Some(End::Browser),
+                },
                 _ = revocation(&mut revoked) => Some(End::Close(REVOKED)),
             };
             if let Some(end) = step {
@@ -132,7 +139,7 @@ async fn revocation(revoked: &mut watch::Receiver<u64>) {
     }
 }
 
-async fn from_core(frame: Option<Frame>, session: &mut Session, core: &mut Core, socket: &mut Socket) -> Option<End> {
+async fn from_core<S: AsyncRead + AsyncWrite + Unpin>(frame: Option<Frame>, session: &mut Session, core: &mut Core, socket: &mut WebSocketStream<S>) -> Option<End> {
     let Some(frame) = frame else {
         eprintln!("ovis-launcher: the core's connection for a terminal ended");
         return Some(End::Close(1011));
@@ -161,8 +168,8 @@ async fn from_core(frame: Option<Frame>, session: &mut Session, core: &mut Core,
     }
 }
 
-async fn from_browser(message: Option<Message>, session: &mut Session, core: &mut Core, socket: &mut Socket) -> Option<End> {
-    let actions = match message? {
+async fn from_browser<S: AsyncRead + AsyncWrite + Unpin>(message: Message, session: &mut Session, core: &mut Core, socket: &mut WebSocketStream<S>) -> Option<End> {
+    let actions = match message {
         Message::Binary(typed) => session.input(&typed, false),
         Message::Text(text) => {
             let Ok(message) = serde_json::from_str::<Value>(text.as_str()) else { return None };
@@ -189,7 +196,7 @@ async fn from_browser(message: Option<Message>, session: &mut Session, core: &mu
     perform(actions, core, socket).await
 }
 
-async fn perform(actions: Vec<Action>, core: &mut Core, socket: &mut Socket) -> Option<End> {
+async fn perform<S: AsyncRead + AsyncWrite + Unpin>(actions: Vec<Action>, core: &mut Core, socket: &mut WebSocketStream<S>) -> Option<End> {
     for action in actions {
         match action {
             Action::Browser(bytes) => {
@@ -213,10 +220,14 @@ async fn perform(actions: Vec<Action>, core: &mut Core, socket: &mut Socket) -> 
 }
 
 /// Sends the close frame and waits briefly for the browser's, so the code reaches it before the connection ends.
-async fn close(socket: &mut Socket, code: u16) {
+async fn close<S: AsyncRead + AsyncWrite + Unpin>(socket: &mut WebSocketStream<S>, code: u16) {
     let frame = CloseFrame { code: CloseCode::from(code), reason: "".into() };
     if socket.send(Message::Close(Some(frame))).await.is_err() {
         return;
     }
     let _ = tokio::time::timeout(CLOSE_WITHIN, async { while let Some(Ok(_)) = socket.next().await {} }).await;
 }
+
+#[cfg(test)]
+#[path = "gateway_tests.rs"]
+mod tests;

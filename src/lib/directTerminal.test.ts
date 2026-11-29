@@ -143,6 +143,35 @@ it("never asks this PC's gateway for a pane of another PC, nor for an attach tha
   expect(page.tickets).toEqual([]);
 });
 
+it("brings a direct pane back to /ws while its composer, input line or secret field leases the attachment, until it is attached again", async () => {
+  const page = pc(["/ws/terminal?ticket=t1", "/ws/terminal?ticket=t2"]);
+  const client = new HerdrSocket("wss://pc.test/ws?machine_id=local");
+  client.connect();
+  const bridge = page.bridge();
+  bridge.open();
+  bridge.receive({ type: "features", features: OFFER, connection: "c1" });
+  let opened = page.gateway();
+  client.attach("w1:p1", 80, 24);
+  const gateway = await opened;
+  gateway.open();
+  expect(bridge.frames("attach")).toEqual([]);
+  // a queued message, an Insert or a secret needs the bridge's attachment: the pane takes it back
+  client.keepOnBridge("w1:p1");
+  // CLOSED
+  expect(gateway.readyState).toBe(3);
+  expect(bridge.frames("attach")).toEqual([expect.objectContaining({ pane_id: "w1:p1", cols: 80, rows: 24 })]);
+  // and keeps it when the bridge offers its gateway again
+  bridge.receive({ type: "features", features: OFFER.filter((feature) => feature !== "direct-terminal"), connection: "c1" });
+  bridge.receive({ type: "features", features: OFFER, connection: "c1" });
+  expect(page.tickets).toHaveLength(1);
+  // a new attach of the pane streams from the gateway again
+  opened = page.gateway();
+  client.attach("w1:p1", 80, 24);
+  await opened;
+  expect(page.tickets).toHaveLength(2);
+  client.close();
+});
+
 function snapshot(): ServerMessage {
   return { type: "snapshot", snapshot: { workspaces: [], panes: [], agents: [], layouts: [] }, features: OFFER } as unknown as ServerMessage;
 }

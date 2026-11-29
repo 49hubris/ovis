@@ -1121,7 +1121,12 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   }
   if (directTerminal) {
     setRequestRoute(pathname);
-    return handleDirectTerminalRequest(request, { key: ctx.services.gatewayKey, viaLauncher: relayPeer === undefined && ctx.viaLauncher === true, watchOnly: readOnly });
+    // the ticket's socket ends with what let it in, as a /ws connection does: its device's revoke or demotion, the gate
+    // closing on one the open LAN let in
+    const deviceId = access.level === "full" ? access.device?.id : undefined;
+    const authority = deviceId !== undefined ? { name: `device:${deviceId}`, until: (ended: () => void) => devices.onRevoke(deviceId, ended) }
+      : access.level === "full" && access.via === "open" ? { name: "open", until: (ended: () => void) => devices.endWithGate(ended) } : undefined;
+    return handleDirectTerminalRequest(request, { key: ctx.services.gatewayKey, viaLauncher: relayPeer === undefined && ctx.viaLauncher === true, watchOnly: readOnly, ...(authority ? { authority } : {}) });
   }
 
   if (pathname.startsWith("/api/pane/prompt")) {

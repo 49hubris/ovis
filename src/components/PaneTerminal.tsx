@@ -659,6 +659,13 @@ export function PaneTerminal({
 
   usePaneAttach({ typeAheadRef, activeRef, autoSelected, cached, watched, coarseRef, coveredRef, deferAttachRef, fontSettledRef, draftPaneRef, findOpenRef, fitRef, fittedRef, fixedGridRef, frameGateRef, hyperlinksRef, hostRef, machineId, mirrored, modifyOtherKeysRef, observeRef, paneId, pending, presented, presentationRef, releaseRef, releasedRef, retireOutputRef, secretRef, setDraft, setComposing, setEnded, setHeld, setInputError, setInputReady, setOutputError, setOutputReady, setReleased, setSecret, setUnsupported, setWatching, sharedGridRef, socketRef, stalledRef, terminalId, termRef, chatViewRef, cancelLeaveRef, cachedRef, watchingRef, keyboardHoldsRef, followRef, followCursorRef, leaveRef, shownRef });
 
+  // the composer (the chat lens), the input line and the secret field lease this page's attachment of the pane, which a
+  // direct terminal gives up: in use, the pane streams over the page's connection (HerdrSocket.keepOnBridge)
+  const leasesAttachment = chatView || inputLine || secretActive;
+  useEffect(() => {
+    if (leasesAttachment && outputReady && paneId !== null) socketRef.current?.keepOnBridge(paneId);
+  }, [leasesAttachment, outputReady, paneId]);
+
   useEffect(() => {
     if (active && !autoSelected && !chatViewRef.current && !coarseRef.current && !modalOpen() && !findOpenRef.current && !typeAheadFocused()) termRef.current?.focus();
   }, [active, autoSelected]);

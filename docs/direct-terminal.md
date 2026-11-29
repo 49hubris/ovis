@@ -17,10 +17,15 @@ browser ──/ws/terminal?ticket──▶ launcher gateway ──hc framed prot
 
 - The launcher owns the public address. Bun listens on a unix socket in its state folder (mode 0600 folder), so
   only the launcher reaches it. Every proxied request carries `x-ovis-peer` (the real peer `ip:port`, overwritten
-  by the launcher, never taken from the client); Bun's `requestIP` reads it on that listener. `PORT`/`HOST` keep
-  meaning the public address, so pairing codes, LAN offers and health probes do not change.
+  by the launcher after it dropped the client's hop-by-hop headers and every header its `Connection` names, so a client
+  cannot name it away); Bun's `requestIP` reads it on that listener and refuses (400) a request there that names no
+  peer. `PORT`/`HOST` keep meaning the public address, so pairing codes, LAN offers and health probes do not change.
 - Login and device auth stay in Bun. `POST /api/terminal/direct {pane_id}` (normal auth) answers a ticket URL for
   a pane that runs on herdr-core; anything else answers 409 `direct_unavailable` and the client uses `/ws` as today.
+- The client streams only a plain terminal attach from the gateway. The composer's Queue and Hold, the input line's
+  Insert and the secret field lease the page's `/ws` attachment of the pane (server/core/pending.ts, input.ts), so
+  while the chat lens, the input line or a secret field is shown the pane streams over `/ws`, until it is attached
+  again (`HerdrSocket.keepOnBridge`).
 - The gateway is a Rust port of `server/herdr-core/attach-session.ts`: the same bytes reach the browser (history
   clear on first data, display query, focus rules, cursor-key rewrite, paint end), only binary and without Bun.
 
@@ -51,8 +56,10 @@ Ticket: `base64url(json) + "." + base64url(HMAC-SHA256(key, base64url(json)))`, 
 `{"v":1,"terminal":"<hc terminal id>","socket":"<core socket path>","observe":bool,"exp":<unix ms>,"nonce":"<32 hex>"}`.
 `key` is 32 random bytes (64 hex) the launcher puts in Bun's env as `OVIS_TERMINAL_GATEWAY_KEY`; tickets live 30 s
 and are single use (the gateway remembers nonces until they expire). `observe` is true for a watching device or a
-connection in the observe role. Revoking a device sends `{"type":"terminal-revoke"}` on the launcher channel and
-the gateway closes every direct socket (4401); clients ask for a new ticket, which a revoked device cannot get.
+connection in the observe role. Revoking or demoting a device that asked for a ticket, or the gate closing on the open
+LAN, sends `{"type":"terminal-revoke"}` on the launcher channel (from the device store's own events, so also when that
+device has no `/ws` open; a lock still reaches it through the device's live `/ws`), and the gateway closes every direct
+socket (4401); clients ask for a new ticket, which a revoked device cannot get.
 
 `GET /ws/terminal?ticket=<t>&cols=<n>&rows=<n>` upgrades to a WebSocket after the ticket checks out (401 before
 upgrade otherwise). Then:
@@ -65,6 +72,9 @@ upgrade otherwise). Then:
   that many received bytes). Observers' typing and resizing are dropped.
 - Close codes: 4401 revoked, 4404 terminal gone, 1011 core unreachable. The client falls back to `/ws` when the
   socket fails before its first byte.
+- Typing has no receipt: the gateway confirms nothing, so keys in flight when a direct socket dies are lost without
+  the `/ws` path's "Check the terminal" notice. Nothing is resent either way.
+- A browser connection that ends without a close frame ends the viewer as a close does: hc gets CLOSE.
 
 Precisions (what the launcher implements, `crates/ovis-launcher/src/direct/`):
 

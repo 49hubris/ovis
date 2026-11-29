@@ -642,10 +642,12 @@ export function createServer(
     peer: { kind: "socket" },
     services,
   });
-  // the launcher's socket: only it connects, and the peer is the one it names (a request naming none is nobody known)
-  const launcherContext = (request: Request, bunServer: Bun.Server<SocketData>): ServerContext => {
+  // the launcher's socket: only it connects, and the peer is the one it names. A request naming none did not come the
+  // way the launcher sends one, and is refused: as an unknown address its wrong tokens would count against no budget
+  const viaLauncher = (request: Request, bunServer: Bun.Server<SocketData>) => {
     const peer = launcherPeer(request.headers);
-    return { ...socketContext(bunServer), requestIP: () => peer, viaLauncher: peer !== null };
+    if (peer === null) return new Response("The request names no peer.", { status: 400 });
+    return handleRequest(request, { ...socketContext(bunServer), requestIP: () => peer, viaLauncher: true });
   };
   // made under 077, as the owner's socket below: this account alone connects. The path is the launcher's for the server
   // it starts, and a file a killed one left would refuse the bind (EADDRINUSE)
@@ -657,7 +659,7 @@ export function createServer(
       ...(listenUnix === undefined ? { port: publicPort, hostname } : { unix: listenUnix }),
       maxRequestBodySize: BUN_BODY_CEILING,
 
-      fetch: (request, bunServer) => handleRequest(request, listenUnix === undefined ? socketContext(bunServer) : launcherContext(request, bunServer)),
+      fetch: (request, bunServer) => listenUnix === undefined ? handleRequest(request, socketContext(bunServer)) : viaLauncher(request, bunServer),
 
       websocket: core.websocket,
     });

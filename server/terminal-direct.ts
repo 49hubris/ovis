@@ -45,6 +45,9 @@ export function launcherPeer(headers: Headers): { address: string; port: number 
 /** What a ticket lets its socket do: stream `terminal` from the core on `socket`, typing and resizing unless `observe`. */
 export interface TicketGrant { terminal: string; socket: string; observe: boolean }
 
+/** What let a ticket's asker in, by `name` (a device, the open LAN), and `until`, which calls back once that ends. */
+export interface Authority { name: string; until: (ended: () => void) => unknown }
+
 /** `base64url(json) + "." + base64url(HMAC-SHA256(key, base64url(json)))`, good for TICKET_LIFETIME_MS from `now`, used once. */
 export function mintTicket(key: GatewayKey, grant: TicketGrant, now: number): string {
   const json = JSON.stringify({ v: 1, terminal: grant.terminal, socket: grant.socket, observe: grant.observe, exp: now + TICKET_LIFETIME_MS, nonce: randomBytes(16).toString("hex") });
@@ -57,7 +60,7 @@ export function mintTicket(key: GatewayKey, grant: TicketGrant, now: number): st
  * or when the device only watches. 409 `direct_unavailable` for a request that did not come through the launcher (the
  * relay's among them) and for a pane the gateway cannot stream (one not on herdr-core): the client attaches over /ws.
  */
-export async function handleDirectTerminalRequest(request: Request, asker: { key: GatewayKey | null; viaLauncher: boolean; watchOnly: boolean }): Promise<Response> {
+export async function handleDirectTerminalRequest(request: Request, asker: { key: GatewayKey | null; viaLauncher: boolean; watchOnly: boolean; authority?: Authority }): Promise<Response> {
   if (request.method !== "POST") return badRequest("method_not_allowed", "Use POST.");
   const body = await readJsonObject(request);
   if (body instanceof Response) return body;
@@ -66,11 +69,27 @@ export async function handleDirectTerminalRequest(request: Request, asker: { key
   if (asker.key === null || !asker.viaLauncher || capabilities().attach !== "hc") return conflictResponse("direct_unavailable", "This terminal streams over the app's connection.");
   let terminal: string;
   try { terminal = (await terminalInfoFor(body.pane_id)).terminalId; } catch (error) { return errorResponse(error); }
+  if (asker.authority) revokeWhenEnded(asker.authority);
   const ticket = mintTicket(asker.key, { terminal, socket: coreSocketPath(), observe: body.observe === true || asker.watchOnly }, Date.now());
   return jsonResponse({ url: `/ws/terminal?ticket=${ticket}` }, 200, { "cache-control": "no-store" });
 }
 
 let revokeTold = false;
+const watchedAuthorities = new Set<string>();
+
+/**
+ * Closes every direct socket when `authority` ends (a device revoked or demoted, the gate closing on the open LAN),
+ * whether or not a page of it still has a /ws connection: a socket outlives the page's connection that asked for its
+ * ticket. Each is watched once, from its first ticket on, and again from its next ticket after it ended.
+ */
+export function revokeWhenEnded(authority: Authority, revoke: () => void = revokeDirectTerminals): void {
+  if (watchedAuthorities.has(authority.name)) return;
+  watchedAuthorities.add(authority.name);
+  authority.until(() => {
+    watchedAuthorities.delete(authority.name);
+    revoke();
+  });
+}
 
 /**
  * Has the launcher's gateway close every direct socket (4401): a device that lost its access cannot get the new ticket

@@ -10,7 +10,8 @@ import * as herdr from "./herdr/client.ts";
 import { coreSocketPath } from "./herdr-core/runtime.ts";
 import { createServer } from "./index.ts";
 import { HERDR_CORE, serveRuntime } from "./runtime/capabilities.ts";
-import { gatewayKey, launcherPeer, mintTicket } from "./terminal-direct.ts";
+import { DeviceStore } from "./devices.ts";
+import { gatewayKey, launcherPeer, mintTicket, revokeWhenEnded } from "./terminal-direct.ts";
 
 const KEY = "ab".repeat(32);
 
@@ -46,6 +47,32 @@ it("mints a ticket the gateway's key verifies, good for 30 seconds, each with a 
   expect(verified(mintTicket(key, grant, 1_000))!["nonce"]).not.toBe(claims!["nonce"]);
 });
 
+it("closes the direct sockets when what let a ticket's asker in ends, with no /ws of its own: a demotion, a revoke, the gate", async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "ovis-direct-authority-"));
+  try {
+    const store = new DeviceStore(join(stateDir, "paired"));
+    store.closeGate();
+    const phone = store.pair(store.startPairing().code, "Phone", "drive");
+    if (!phone) throw new Error("Fixture pairing failed");
+    const told: string[] = [];
+    const device = { name: `device:${phone.device.id}`, until: (ended: () => void) => store.onRevoke(phone.device.id, ended) };
+    revokeWhenEnded(device, () => told.push("demoted"));
+    // its next ticket while it is watched adds no second watch
+    revokeWhenEnded(device, () => told.push("watched twice"));
+    store.update(phone.device.id, { role: "watch" });
+    // and one after it ended watches it again
+    revokeWhenEnded(device, () => told.push("revoked"));
+    store.revoke(phone.device.id);
+    const open = new DeviceStore(join(stateDir, "open"));
+    revokeWhenEnded({ name: "open", until: (ended) => open.endWithGate(ended) }, () => told.push("gate closed"));
+    open.closeGate();
+    await Promise.resolve();
+    expect(told).toEqual(["demoted", "revoked", "gate closed"]);
+  } finally {
+    rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
 it("behind the launcher: serves its socket, knows a peer only from its header, and tickets herdr-core panes only", async () => {
   const stateDir = mkdtempSync(join(tmpdir(), "ovis-direct-terminal-"));
   const unix = join(stateDir, "server.sock");
@@ -67,8 +94,10 @@ it("behind the launcher: serves its socket, knows a peer only from its header, a
     });
     // the watcher's first request confirms its pairing, which closes the open LAN
     expect((await ask("192.0.2.7:50000", "/api/preferences", { cookie: `ovis_device=${watcher.token}` })).status).toBe(200);
-    // this PC itself gets in; a LAN peer without its device does not, nor a request whose peer nobody named
-    expect([(await ask("127.0.0.1:50000", "/api/preferences")).status, (await ask("192.0.2.7:50000", "/api/preferences")).status, (await ask(null, "/api/preferences")).status]).toEqual([200, 401, 401]);
+    // this PC itself gets in; a LAN peer without its device does not. A request whose peer nobody named, or that names
+    // no address, is refused before any auth: as an unknown address its wrong tokens would count against no budget
+    expect([(await ask("127.0.0.1:50000", "/api/preferences")).status, (await ask("192.0.2.7:50000", "/api/preferences")).status, (await ask(null, "/api/preferences")).status]).toEqual([200, 401, 400]);
+    expect((await fetch("http://localhost/api/preferences", { unix, headers: { authorization: `Bearer ${"0".repeat(64)}`, "x-ovis-peer": "localhost:80" } })).status).toBe(400);
     const ticketOf = async (response: Response) => verified(new URL(((await response.json()) as { url: string }).url, "http://localhost").searchParams.get("ticket")!);
     // herdr's own runtime: its panes stream over /ws
     const tuiPane = await ask("127.0.0.1:50000", DIRECT_TERMINAL_PATH, { body: { pane_id: "w:p1" } });

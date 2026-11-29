@@ -132,6 +132,8 @@ interface AttachState {
   pendingKeptFit?: boolean;
   /** the pane streams from the launcher's terminal gateway, not this connection's attach */
   direct?: DirectTerminal;
+  /** the page uses what leases this connection's attachment (keepOnBridge): no gateway until the pane is attached again */
+  onBridge?: true;
 }
 
 function defaultUrl(): string {
@@ -1021,7 +1023,21 @@ export class HerdrSocket {
    * its fit (`fitOffered`), and has no core stream for the gateway anyway.
    */
   private takesDirect(state: AttachState): boolean {
-    return this.local && this.directOffered && !this.directFailed && !state.keepSize && state.fitOffered !== true;
+    return this.local && this.directOffered && !this.directFailed && !state.keepSize && state.fitOffered !== true && state.onBridge !== true;
+  }
+
+  /**
+   * The pane's composer, input line or secret field is in use: a queued or held message, an Insert and a secret lease
+   * this connection's attachment of the pane (server/core/pending.ts, input.ts), which a direct terminal gave up. The
+   * pane streams over this connection from now on, until it is attached again.
+   */
+  keepOnBridge(paneId: string): void {
+    const state = this.attached.get(paneId);
+    if (state === undefined) return;
+    state.onBridge = true;
+    if (state.direct === undefined) return;
+    this.endDirect(paneId, state);
+    this.attachOverSocket(paneId, state);
   }
 
   /** The bridge's feature list says whether it offers its gateway: panes move to it, or back to this connection. */
