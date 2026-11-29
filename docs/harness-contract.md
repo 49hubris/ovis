@@ -75,6 +75,25 @@ verbs.
   reason and writes an audit row with `refusal` (L2). Ownership always comes from the ledger, so the
   label grants nothing. The terminal wire's send and interrupt checks are named guard lists, and a
   test takes each out in turn to show its case then fails (G12).
+- **Devices** (stage 4): `POST /api/fap` takes the same envelope without a token,
+  `{"contract":"fap/1","verb","args"}`; the request's own access is the authority (this PC's window, a
+  paired device, the relay). A device that watches gets `scope`, `machines`, `harnesses`, `ls` and
+  `read`; one that drives also `send`, `interrupt` and `close`, on any session, as the person it is:
+  no takeover, mode, command-character or time checks (those guard agents), the one-line, dialog,
+  running-turn and input-box checks as for anyone. Its sends get turn ids, ends and receipts like an
+  agent's: the terminal driver keeps the pane's turns in memory, never in the agents' ledger, so the
+  pane stays the person's (`owner: user`) and no agent reaches it through them; an agent's child a
+  device touches becomes the person's (G9). A device opens nothing through FAP (`unsupported`):
+  Ovis's own New session does that. On an ACP child its `interrupt` is the chat's hold. Audit rows
+  name `principal: device`. Its events come on the WebSocket: `{"type":"fap-events","enabled":true,
+  "after"?}` (feature `fap-events`), answered by `{"type":"fap","line"}` frames with the stream's lines,
+  every session's facts, as long as the connection is open.
+- **The chat through the drivers** (stage 4, design 2.5): a person's Stop on an agent whose file has a
+  terminal wire goes as `POST /api/fap` `interrupt`, so the stop key is pressed only while hc says its
+  turn runs (it falls back to the old key on any refusal or an older PC); on an ACP child the Stop
+  stays its hold, and `/api/pane/turn/cancel` now answers with the hold's `receipt` too. A message
+  the chat types at once keeps its own checks and typing, and its `submit-result` carries the FAP
+  `turn_id` and `receipt`, so a device can read that turn's end and answer.
 - **Receipts.** `open`, `send`, an answer and `close` carry `receipt {id, verb, at, session,
   turn_id, key, duplicate, via, delivery}`; `id` is the row the call wrote to `audit.jsonl`, which
   now also records `id`, `principal` (`agent` or `pane`) and `via` (the wire). A repeated key
