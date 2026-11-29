@@ -4,11 +4,13 @@
  */
 import { ACCOUNT_ENROLL_MAX, AccountRecordError, accountDeviceId, isAccountKeyEncoding, newRecordId, readAccountRecord, signAccountRecord } from "../../../shared/account-records.ts";
 import type { AddRecord, LinkRecord, RemoveRecord } from "../../../shared/account-records.ts";
+import { isSignInMethod, type SignInMethod } from "../../../shared/account-devices-api.ts";
 import { isWssOrigin } from "../../../shared/relay-offer.ts";
 import type { RemotePairingRequest } from "../../../shared/protocol.ts";
 import type { RelayDevice, RelayDeviceStore } from "../relay/device.ts";
 import { keyIdOf } from "../relay/shellState.ts";
 import type { AccountService, Admission } from "./service.ts";
+import { vouchedPcName, type MemberPcEvidence } from "./vouched-pc.ts";
 import type { AccountKey, AccountStore } from "./store.ts";
 
 export type PcFetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -43,6 +45,8 @@ export async function post(fetch: PcFetch, path: string, body: unknown): Promise
 export interface PcAccountStatus {
   readonly pcAddFromAccount?: true | "unavailable";
   readonly account: string | null;
+  /** how the owner who added this PC to `account` signed in to it; absent when the PC does not know (an older Ovis, or no such naming) */
+  readonly provider?: SignInMethod;
   readonly unlinked: readonly string[];
   /** the signed `remove`s behind its tombstones, as it says: unchecked until keepRemovals verifies them */
   readonly removals: readonly unknown[];
@@ -56,6 +60,12 @@ export interface PcAccountStatus {
   readonly blockedAll?: boolean;
   /** it waits for its first member's enrollment; absent from an Ovis from before enrollments */
   readonly enrolling?: boolean;
+  /** it follows its account's list with no key of its own in it (it came in as the account moved): its add by the list gives it one */
+  readonly needsKeys?: true;
+  /** its account stopped listing it: only an add made at the PC brings it into one again, so a device sends it no link */
+  readonly pcAddRequired?: true;
+  /** its account no longer exists (deleted, or folded into another): its own window signed in to an account moves it there */
+  readonly accountGone?: true;
 }
 
 /** `fresh`: the PC reads its mailbox first, so a removal waiting there is counted (docs/account.md, "PC API"). */
@@ -66,6 +76,7 @@ export async function pcAccountStatus(fetch: PcFetch, options: { fresh?: boolean
   const unlinked = Array.isArray(body.unlinked) ? body.unlinked.filter((id): id is string => typeof id === "string") : [];
   return {
     account: typeof body.account === "string" ? body.account : null, unlinked,
+    ...(typeof body.account === "string" && isSignInMethod((body as { account_provider?: unknown }).account_provider) ? { provider: (body as { account_provider: SignInMethod }).account_provider } : {}),
     ...("pc_add_from_account" in body && (body.pc_add_from_account === true || body.pc_add_from_account === "unavailable")
       ? { pcAddFromAccount: body.pc_add_from_account } : {}),
     removals: Array.isArray(body.removals) ? body.removals : [], adds: Array.isArray(body.adds) ? body.adds : [],
@@ -74,6 +85,9 @@ export async function pcAccountStatus(fetch: PcFetch, options: { fresh?: boolean
     ...(options.fresh && "fresh" in body ? { fresh: (body as { fresh?: unknown }).fresh === true } : {}),
     ...((body as { blocked_all?: unknown }).blocked_all === true ? { blockedAll: true } : {}),
     ...(typeof (body as { enrolling?: unknown }).enrolling === "boolean" ? { enrolling: (body as { enrolling: boolean }).enrolling } : {}),
+    ...((body as { pc_add_required?: unknown }).pc_add_required === true ? { pcAddRequired: true as const } : {}),
+    ...((body as { account_gone?: unknown }).account_gone === true ? { accountGone: true as const } : {}),
+    ...((body as { list?: { needs_keys?: unknown } | null }).list?.needs_keys === true ? { needsKeys: true as const } : {}),
   };
 }
 
@@ -128,7 +142,9 @@ function parseIntroduced(value: unknown): IntroducedPc | null {
  * device already has is left as it is. X passes the list on, so only PCs on X's own relay are kept:
  * a list that names another relay would route this device through one X chose. Returns the PCs saved.
  */
-export async function takeIntroduction(options: { fetch: PcFetch; key: AccountKey; label: string; store: RelayDeviceStore; relay: string }): Promise<RelayDevice[]> {
+export async function takeIntroduction(options: {
+  fetch: PcFetch; key: AccountKey; label: string; store: RelayDeviceStore; relay: string;
+}): Promise<RelayDevice[]> {
   const response = await options.fetch("/api/account/introduction");
   if (response.status === 404) return [];
   if (!response.ok) throw await refusal(response);
@@ -181,7 +197,8 @@ export const ADMISSION_MS = 10 * 60_000;
  * for X alone is just answered on X.
  */
 export async function approveJoin(options: {
-  request: RemotePairingRequest; digits: string; through: string; service: AccountService;
+  request: RemotePairingRequest; digits?: string | undefined; through: string; service: AccountService;
+  pc?: MemberPcEvidence; shownPc?: string | null;
   decide: (decision: "approve" | "decline", digits?: string) => Promise<void>;
   /** with the admission that vouched for the device: its name is the one the device gave the account service, not the PC's */
   admit: (admission: Admission) => Promise<unknown>; now?: () => number;
@@ -189,6 +206,7 @@ export async function approveJoin(options: {
   shown?: Admission | null;
 }): Promise<void> {
   const { request } = options;
+  if (request.vouched !== true && !options.digits) throw new UnverifiedJoinError();
   if (request.intent !== "account" && request.vouched !== true) { await options.decide("approve", options.digits); return; }
   const vouched = vouchedAdmission(await options.service.recentAdmissions(), options.through, request.key, (options.now ?? Date.now)());
   if (vouched === undefined) {
@@ -198,6 +216,14 @@ export async function approveJoin(options: {
   // the device asked again with another name, system or place since the card was drawn: nothing is
   // answered, and the card shows the new details before anyone approves them
   if (options.shown !== undefined && (options.shown === null || !sameAdmission(options.shown, vouched))) throw new AdmissionChangedError();
+  if (request.vouched === true) {
+    if (request.intent !== "pc" || !options.pc || !options.shownPc || options.digits !== undefined || await vouchedPcName(options.service, { ...request, through: options.through }, options.pc) !== options.shownPc) {
+      await options.decide("decline");
+      throw new UnverifiedJoinError();
+    }
+    await options.decide("approve");
+    return;
+  }
   await options.decide("approve", options.digits);
   // a PC vouched for joins X alone: no add, no introduction
   if (request.intent === "account") await options.admit(vouched);
@@ -244,8 +270,10 @@ export async function admitToAccount(options: {
   for (;;) {
     try { await post(options.fetch, "/api/account/introduce", { key: options.joining.key, pcs }); break; }
     catch (error) {
+      if (!(error instanceof AccountPcError)) throw error;
       // no row for that key on X yet: the new device has not confirmed its digits
-      if (!(error instanceof AccountPcError) || error.code !== "introduction_unknown_key" || now() > deadline) throw error;
+      if (error.code !== "introduction_unknown_key") throw error;
+      if (now() > deadline) throw error;
       await wait(ADMITTED_POLL_MS);
     }
   }
@@ -270,6 +298,34 @@ export async function admitToAccount(options: {
   }));
   await sendQueuedAdds({ service: options.service, store: options.store, account: options.account });
   return add;
+}
+
+/**
+ * One press of Approve on the card of a device that asks through PC X: the check of its admission and the answer on X
+ * (approveJoin), then, for an account join, the introduction and the `add` for the account's other PCs (admitToAccount).
+ */
+export async function approveForAccount(options: {
+  request: RemotePairingRequest; digits: string; through: string; service: AccountService;
+  /** the admission the card showed, null when it showed none (approveJoin) */
+  shown?: Admission | null;
+  decide: (decision: "approve" | "decline", digits?: string) => Promise<void>;
+  /** the session to X this approval runs on */
+  fetch: PcFetch;
+  /** the account the card was drawn under, and its key on this device */
+  account: string; key: Promise<AccountKey> | AccountKey;
+  paired: () => Promise<readonly RelayDevice[]>; directory: () => Promise<readonly string[]>; store?: AccountStore;
+  wait?: (ms: number) => Promise<void>; now?: () => number;
+}): Promise<void> {
+  const { request } = options;
+  await approveJoin({
+    request, digits: options.digits, through: options.through, service: options.service, decide: options.decide,
+    ...(options.shown === undefined ? {} : { shown: options.shown }), ...(options.now === undefined ? {} : { now: options.now }),
+    admit: async (admission) => admitToAccount({
+      fetch: options.fetch, service: options.service, key: await options.key, account: options.account, joining: { key: request.key, label: admission.label }, through: options.through,
+      paired: await options.paired(), directory: await options.directory(), ...(options.store === undefined ? {} : { store: options.store }),
+      ...(options.wait === undefined ? {} : { wait: options.wait }), ...(options.now === undefined ? {} : { now: options.now }),
+    }),
+  });
 }
 
 type KnownDevices = Readonly<Record<string, AddRecord | RemoveRecord>>;

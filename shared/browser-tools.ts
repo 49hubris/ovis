@@ -23,7 +23,7 @@ export const BUILT_IN_BROWSER_TOOL = "ovis";
 /** what the launch of the built-in browser's MCP server needs from this PC's server */
 export interface BuiltInBrowserLaunch {
   /** the server's own program and the arguments that run its `browser-mcp` entry */
-  command: string[];
+  command: [string, ...string[]];
   socket: string;
   tokenFile: string;
 }
@@ -56,32 +56,39 @@ export function browserToolChoices(value: unknown): BrowserToolChoices {
  * The command the agent runs for the tool. On Windows `npx` is a batch file, which an agent starts only through cmd.
  * The built-in browser's is the server's own `browser-mcp` entry, shown as `ovis-server browser-mcp` without `builtIn`.
  */
-export function browserToolCommand(tool: BrowserToolId, platform: string, builtIn?: BuiltInBrowserLaunch): string[] {
+export function browserToolCommand(tool: BrowserToolId, platform: string, builtIn?: BuiltInBrowserLaunch): [string, ...string[]] {
   if (tool === BUILT_IN_BROWSER_TOOL) return builtIn === undefined ? ["ovis-server", "browser-mcp"] : [...builtIn.command, "--socket", builtIn.socket, "--token-file", builtIn.tokenFile];
   const { package: name, version } = BROWSER_TOOLS[tool];
-  const npx = ["npx", "-y", `${name}@${version}`, "--isolated"];
+  const npx: [string, ...string[]] = ["npx", "-y", `${name}@${version}`, "--isolated"];
   return platform === "win32" ? ["cmd", "/c", ...npx] : npx;
 }
 
 /** The MCP config file Claude Code or Copilot reads the tool from; Codex takes it as `-c` settings instead. */
 export function browserToolConfig(agent: Exclude<BrowserToolAgent, "codex">, tool: BrowserToolId, platform: string, builtIn?: BuiltInBrowserLaunch): string {
   const [command, ...args] = browserToolCommand(tool, platform, builtIn);
-  const server = agent === "claude" ? { type: "stdio", command, args } : { type: "local", command, args, tools: ["*"] };
-  return `${JSON.stringify({ mcpServers: { [BROWSER_TOOL_SERVER]: server } }, null, 2)}\n`;
+  return mcpLaunchConfig(agent, [{ name: BROWSER_TOOL_SERVER, command, args }]);
 }
 
-/** a TOML literal string: the tool's words never hold a quote (a built-in path that does is refused), and single quotes survive Windows PowerShell's passing on */
-const literal = (text: string): string => `'${text}'`;
+interface LaunchServer { readonly name: string; readonly command: string; readonly args: readonly string[] }
+export function mcpLaunchConfig(agent: Exclude<BrowserToolAgent, "codex">, servers: readonly LaunchServer[]): string {
+  return `${JSON.stringify({ mcpServers: Object.fromEntries(servers.map(({ name, command, args }) => [name,
+    agent === "claude" ? { type: "stdio", command, args } : { type: "local", command, args, tools: ["*"] }])) }, null, 2)}\n`;
+}
+/** Preserve the literal form for PowerShell; a path containing a quote needs TOML's escaped form. */
+const literal = (text: string): string => /['\u0000-\u001f\u007f]/.test(text) ? JSON.stringify(text) : `'${text}'`;
+
+export function mcpLaunchArgs(agent: BrowserToolAgent, servers: readonly LaunchServer[], file: string): string[] {
+  if (agent === "claude") return ["--mcp-config", file];
+  if (agent === "copilot") return ["--additional-mcp-config", `@${file}`];
+  return servers.flatMap(({name, command, args}) => [
+    "-c", `mcp_servers.${name}.command=${literal(command)}`, "-c", `mcp_servers.${name}.args=[${args.map(literal).join(",")}]`,
+  ]);
+}
 
 /** The arguments that give the agent the tool, `file` being where its browserToolConfig was written (unused for Codex). */
 export function browserToolArgs(agent: BrowserToolAgent, tool: BrowserToolId, platform: string, file: string, builtIn?: BuiltInBrowserLaunch): string[] {
-  if (agent === "claude") return ["--mcp-config", file];
-  if (agent === "copilot") return ["--additional-mcp-config", `@${file}`];
   const [command, ...args] = browserToolCommand(tool, platform, builtIn);
-  return [
-    "-c", `mcp_servers.${BROWSER_TOOL_SERVER}.command=${literal(command!)}`,
-    "-c", `mcp_servers.${BROWSER_TOOL_SERVER}.args=[${args.map(literal).join(",")}]`,
-  ];
+  return mcpLaunchArgs(agent, [{ name: BROWSER_TOOL_SERVER, command, args }], file);
 }
 
 /** `args` with the tool's arguments put before a `--` that ends the options (Codex's prompt follows it), else at the end */

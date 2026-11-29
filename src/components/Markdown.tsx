@@ -7,9 +7,10 @@ import { codeIsFilePath, OpenFileContext, splitFilePaths } from "../lib/filePath
 import { CodeFileName, FilePathLink } from "./FilePathLink.tsx";
 import { fileUriPath } from "../../shared/fileUri.ts";
 import { shouldOpenWebPage, WebPanelContext } from "../lib/webPanel.ts";
-import { MachineContext } from "../lib/machineContext.tsx";
+import { MachineContext, MachineRosterContext } from "../lib/machineContext.tsx";
 import { CHAT_HIGHLIGHT_LIMIT, languageForFence } from "../lib/highlight.ts";
 import { HighlightedCode } from "./HighlightedCode.tsx";
+import { showFoldedBlock, useFindableTail } from "../lib/textFold.ts";
 import { useT } from "../lib/i18n.ts";
 import { useResourceUrlState } from "../lib/useResourceUrl.ts";
 import { type MarkdownImagePreview } from "../lib/markdownImages.ts";
@@ -23,7 +24,7 @@ import type { SkillMatcher } from "../lib/skillMentions.ts";
 import { previewChunks } from "../lib/textPreview.ts";
 import type { GalleryImage } from "../lib/imageViewer.ts";
 import { useSettings } from "../lib/settings.ts";
-import { ExternalLink, isWebLink, openExternal } from "../lib/externalLink.ts";
+import { ExternalLink, isWebLink, openExternal, openRemoteLoopbackLink } from "../lib/externalLink.ts";
 
 const SkillMatcherContext = createContext<SkillMatcher | null>(null);
 
@@ -265,12 +266,18 @@ function Inline({ nodes, interactive = true, standalone = false }: { nodes: Inli
   const skillMatcher = useContext(SkillMatcherContext);
   const openWebPage = useContext(WebPanelContext);
   const machineId = useContext(MachineContext);
+  const roster = useContext(MachineRosterContext);
   const { settings } = useSettings();
   const webClick = (href: string) => (event: MouseEvent<HTMLAnchorElement>): void => {
     if (shouldOpenWebPage(event, href, openWebPage, machineId)) event.preventDefault();
-    else if (settings.reuseExternalLinkTab && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey && isWebLink(href)) {
-      event.preventDefault();
-      openExternal(href, "link", true);
+    else if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey && isWebLink(href)) {
+      const machine = roster?.current.find((candidate) => candidate.id === machineId);
+      const forwarded = openRemoteLoopbackLink(href, machine);
+      if (forwarded) event.preventDefault();
+      else if (settings.reuseExternalLinkTab) {
+        event.preventDefault();
+        openExternal(href, "link", true);
+      }
     }
   };
   return <>{nodes.map((node, index) => {
@@ -350,6 +357,8 @@ function CodeBlock({ language, value }: { language: string; value: string }) {
   const [expanded, setExpanded] = useState(false);
   const block = useRef<HTMLDivElement>(null);
   const fold = useMemo(() => foldCode(value), [value]);
+  const folded = fold !== null && !expanded;
+  const tail = useFindableTail<HTMLSpanElement>(folded, setExpanded);
   const copy = async (): Promise<void> => {
     const ok = await copyText(value);
     setCopied(ok);
@@ -364,9 +373,7 @@ function CodeBlock({ language, value }: { language: string; value: string }) {
   useLayoutEffect(() => {
     if (!folding.current) return;
     folding.current = false;
-    const node = block.current;
-    const view = node?.closest(".chat-view");
-    if (node && view && node.getBoundingClientRect().top < view.getBoundingClientRect().top) node.scrollIntoView({ block: "start" });
+    showFoldedBlock(block.current);
   }, [expanded]);
   return (
     <div className="markdown-code" ref={block}>
@@ -377,7 +384,8 @@ function CodeBlock({ language, value }: { language: string; value: string }) {
         </button>
       </div>
       {copyFailed && <p className="markdown-code-error" role="alert">{t("Couldn't copy. Select the text and copy it manually.")}</p>}
-      <HighlightedCode code={fold !== null && !expanded ? fold.head : value} language={grammar} limit={CHAT_HIGHLIGHT_LIMIT} open={plain ? open : null} />
+      <HighlightedCode code={folded ? fold.head : value} language={grammar} limit={CHAT_HIGHLIGHT_LIMIT} open={plain ? open : null} />
+      {folded && tail.findable && <span ref={tail.ref} className="markdown-code-tail">{value.slice(fold.head.length)}</span>}
       {fold !== null && (
         <button type="button" className="markdown-code-more" aria-expanded={expanded} onClick={toggle}>
           {expanded ? t("Show less") : t("Show all {n} lines", { n: fold.lines })}

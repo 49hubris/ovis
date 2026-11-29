@@ -9,6 +9,7 @@ export const TERMINAL_ZH: Record<string, string> = {
   "Searching…": "搜索中…",
   "Pane changed. Search again.": "窗格内容已更改，请重新搜索。",
   "Search moves the pane for every client.": "搜索会移动所有已连接客户端的窗格视图。",
+  "This terminal could not be drawn. Reload the page to try again.": "无法绘制此终端。请刷新页面后重试。",
   "Waiting for terminal input…": "正在准备终端输入…",
   "Paused while you use another window": "使用其他窗口时已暂停",
   "View only while you use another window · click to type": "使用其他窗口时仅查看 · 点击即可输入",
@@ -109,6 +110,8 @@ export const TERMINAL_ZH: Record<string, string> = {
   "Move tab left": "向左移动标签页",
   "Move tab right": "向右移动标签页",
   "Move to workspace…": "移动到工作区…",
+  "Bring pane here…": "将面板移到此处…",
+  "Bring a pane right of {name}": "移到 {name} 右侧的面板",
   "Move {tab} to": "将 {tab} 移动到",
   "Tab order did not refresh. Try again.": "标签页顺序未更新，请重试。",
   "Jump to bottom": "跳转到底部",
@@ -127,4 +130,6 @@ export const TERMINAL_ZH: Record<string, string> = {
   "Codex selected this: Shift+drag copies or quotes it here": "Codex 已选择：按住 Shift 拖动可在此复制或引用",
   "Codex selected this: Option+drag copies or quotes it here": "Codex 已选择：按住 Option 拖动可在此复制或引用",
   "Pane {index} of {count}": "第 {index} 个窗格，共 {count} 个",
+  "Hand back": "交还",
+  "Not handed back: Ovis could not reach this agent. Try again.": "未交还：Ovis 无法连接此 Agent。请重试。",
 };

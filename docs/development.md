@@ -33,6 +33,8 @@ the release is put off).
    `shared/machines.ts`, and after deploying the telemetry Worker
    ([telemetry/README.md](../telemetry/README.md#deploy)) commits `telemetry/deployed.json` written by
    `bun scripts/release-guards.ts --worker-deployed`.
+   A release that changes the HTTP or WebSocket contract in `server/` or `shared/` runs the oldest client the
+   phone apps carry against it first ([The phone app's client](#the-phone-apps-client)).
 2. Merge it after CI passes.
 3. If it raised `REMOTE_BUNDLE_VERSION` to N, push the tag `remote-vN` on the merged commit and wait
    for the **Remote PC bundles** workflow to publish it ([remote PCs](remote-pcs.md)); the Release
@@ -88,7 +90,7 @@ A release validated by main's run (`main-run-<id>`) is made of these checks of i
 | Fast checks | the Release run, and main's run | GitHub's runner, and the self-hosted PC |
 | Rust PTY host build, with the crate's tests and the PtySession checks on the built Linux binaries | the Release run | GitHub's runners |
 | Integration tests, both Browser regression jobs | main's run | the self-hosted PC, unless the runner variables keep `main` on GitHub's ([self-hosted runner](../scripts/self-hosted-runner/README.md)) |
-| herdr-core live contract | main's run | the self-hosted PC, unless the runner variables keep the light jobs on GitHub's |
+| herdr-core live contract | main's run | GitHub's runner, unless `CI_HC_LIVE_LABELS` moves it to the self-hosted PC |
 | Native Windows install, Native macOS session identity | main's run | GitHub's runners |
 | Rust PTY host | main's run | GitHub's runners, or the self-hosted Rust slots once `CI_RUST_SELF_HOSTED` is `true` |
 
@@ -118,16 +120,19 @@ the `crates/pty-sidecar` git tree they were built from, and each file's SHA-256)
 all attached when the release is created, so no tag is seen without them. `bun
 scripts/pty-sidecar.ts install` (herdr's plugin build, each update installed from the app, and
 `install.sh`) puts the binary for its PC in `bin/ovis-pty-sidecar` only when the release's crate
-tree matches the checkout and the SHA-256 matches; otherwise that install runs the Node sidecar where
-the PC has Node, and mirrors its panes where it has none.
+tree matches the checkout and the SHA-256 matches (a checkout whose crate tree no release has takes the
+daily beta's `pty-sidecar-<tree>` prerelease); otherwise that install mirrors its panes and says how to
+build one. `test:unit` and `test:integration` run the same install where no host runs, and without one
+stop and say how to build one.
 A release without them gets them from **Actions → Attach the Rust PTY host** with its tag.
 
 It also builds the server as one compiled binary per platform (`server-binary`, on the same runners as the
 rest of the release, `bun scripts/build-server.ts release`): `ovis-server-linux-x64`, `-linux-arm64`,
 `-darwin-arm64`, `-darwin-x64` and `-windows-x64.exe`, and the built client the installers unpack beside the binary,
 `ovis-dist.tar.gz` (from `bun run build`), with `ovis-server.json` (the version, the git trees of `server/` and
-`shared/`, each file's SHA-256 and size, and those of the three Rust PTY host binaries, which `server-binary` waits
-for and copies in: the binary installers run no host but the one named there), `ovis-server.SHA256SUMS` and `ovis-server.json.sig`, an Ed25519
+`shared/`, each file's SHA-256 and size, and those of the Rust PTY hosts). The server manifest stays at schema 1,
+with exactly `schema`, `version`, `sources`, `assets`, `dist`, `pty`; the keeper changes neither its bytes nor its
+sums. The release also carries `ovis-server.SHA256SUMS` and `ovis-server.json.sig`, an Ed25519
 signature over the manifest's exact bytes. `server-binary-sign` signs on GitHub's runner: beside the key run only Bun,
 installed by the SHA-pinned `oven-sh/setup-bun`, and `scripts/server-manifest.ts`, which uses Node's built-ins; none
 of the repository's dependencies is installed there. `sign` refuses a key whose public half is not `RELEASE_PUBLIC_KEY`,
@@ -135,6 +140,13 @@ committed in `scripts/server-manifest.ts`; the job then verifies the folder for 
 that committed key. `server-binary-attest` attests the files, and `publish` verifies them again for that version
 against the committed key, never one a job reports, and attaches each by name, refusing a folder that holds anything
 else; the PTY hosts it attaches must be byte for byte the ones the manifest signed. A different key put into the secret fails the release at `sign`. The signature vouches for whatever `server-binary` built.
+
+The same step and key separately sign `ovis-acp-keeper-server.json` as `ovis-acp-keeper-server.json.sig`.
+It contains `schema: 1`, `version`, `serverSha256` (of the exact signed `ovis-server.json`), and `assets`.
+Each of `linux-x64`, `linux-arm64` and `darwin-universal` names its `file`, `sha256` and byte `size`.
+Publish regenerates this document from the binaries it will attach and compares the bytes before creating
+the release. Older installers never read the companion. New ones skip only the keeper if the companion,
+signature or binary is missing, damaged or for another server; a bad main manifest still fails the install.
 
 `bun scripts/build-server.ts verify <dir> --expect-version <X.Y.Z>` checks a downloaded set against the committed key
 (`--public-key <base64>` names another, for a test's own release), and stops at the first part that fails, with one
@@ -223,8 +235,14 @@ wait for `desktop`, so the release becomes latest only with the desktop files in
 job leaves the release published but holds them back: **Re-run failed jobs** on the Release run
 builds and attaches it again (`--clobber`), then runs them. **Actions → Desktop app** from `main`
 with a tag does the same for one release alone, and refuses the latest release, whose feed installed
-apps read (fix that one with a new patch release); without a tag it only builds, as on a pull
-request touching the app. A release build skips the app's unit tests, which its pull requests ran.
+apps read (fix that one with a new patch release); without a tag it only builds, as it does every
+day on `main` and for a pull request that changes `desktop.yml` itself. A pull request that changes the app
+runs `desktop-check.yml`: the app's unit tests, its type check and its build on Linux x64 and Windows x64.
+The macOS and Linux arm64 builds are not made for it, so one that broke shows in the next daily run, or in
+the release's own `desktop` job when a release is cut before that run: after a change to the app's macOS
+packaging, run **Actions → Desktop app** from `main` without a tag before releasing. That run shows that
+each target builds and that its tests pass there; only a tagged run checks the files by their exact names.
+A release build skips the app's unit tests, which its pull requests ran on Linux and Windows.
 Do not push release tags by hand: installed updaters read Git tags directly, so a tag is
 visible to them even without a GitHub release. Existing tags cannot be reused; fix a
 published version with a new patch release. If publishing fails after a tag was created,
@@ -288,6 +306,34 @@ since the deploy recorded in `telemetry/deployed.json` ([telemetry/README.md](..
 or when the step 1 metadata is incomplete. In CI only the change that bumps the version is checked;
 PRs merged before the Release run pass, and the Release run checks the whole tree again.
 
+## The phone app's client
+
+The store apps carry their own copy of the client ([native-app.md](native-app.md#the-app-carries-its-client)):
+an app on a phone runs the client of the build it was installed from until the store updates it, whatever
+release its PCs run. Store builds are cut from a release tag's verified shell (the release's
+`dist-shell.tar.gz` and its SHA-256), never from a branch.
+
+- **A PC keeps working with every app build that is not below the floor.** The floor is
+  `MIN_SUPPORTED_CLIENT_VERSION` in [`server/relay/client-floor.ts`](../server/relay/client-floor.ts), sent as
+  `min_supported_client` in the relay `WELCOME` (through the relay and on the direct carrier alike). The app's own
+  copy below it shows **Update the app** for that PC, with its store's page; a hosted page reloads onto the
+  newer hosted copy as before.
+- **The HTTP and WebSocket contract in `server/` and `shared/` changes additively**: a route, field, frame or
+  feature may be added; one an app build at or above the floor uses is not removed, renamed or given another
+  meaning.
+- **The floor rises only to a client an app build carries that has been live on both stores for at least
+  14 days.** [`server/relay/store-app-versions.json`](../server/relay/store-app-versions.json) lists the builds
+  live on each store: version, build, the day it went live and the release whose client it carries (`null` for a
+  build that loads the hosted shell). Add a line when a build goes live and keep the older ones;
+  `server/relay/client-floor.test.ts` fails a floor raised beyond what it allows. Raise the floor in a PR of its
+  own, with a changelog line.
+- **A release that changes the contract runs the oldest supported client against itself**:
+  `bun scripts/relay-client-skew-regression.ts [<tag>]` builds the shell of the tag (by default the oldest client a
+  store build carries at or above the floor; while none carries one, the latest release) and opens this checkout's
+  PC through the relay in a browser: it pairs, attaches a terminal, types and reads the output. It is the reverse of
+  `relay-e2e-regression.ts --skew`, which runs this client against an older PC. The browser lane runs it on every
+  change that reaches it; a checkout without the tag fetches it from the public repository.
+
 ## Growth snapshot
 
 GitHub shows a repository's traffic (views, clones, referring sites, popular pages) for the last 14
@@ -327,6 +373,20 @@ daily actives by country come from the telemetry database instead:
 run `bunx wrangler login` from `telemetry/` once, then
 `bun scripts/telemetry-report.ts --out <file.md>` from the repository root
 ([telemetry/README.md](../telemetry/README.md#reading-the-counts)).
+
+## Agent CLI versions
+
+Ovis reads an agent as data only on the versions it was measured on: its approval hook's
+(`supports` of each adapter in [`server/approvals/adapters.ts`](../server/approvals/adapters.ts)),
+Codex's own server's (`supportsCodexServer` in
+[`server/approvals/codex.ts`](../server/approvals/codex.ts)), and Prime Agent's daemon protocol, which its ACP child
+and its pane's chat use (0.10). A release outside them runs without
+that link: Ovis reads the agent's terminal without a word, and pi, which asks nothing itself, runs
+commands without the approval dialog the hook adds. `bun scripts/harness-drift.ts` reads each
+agent's latest version from the npm registry (Prime Agent's from its GitHub releases) and prints a table of the agents whose latest release
+is outside its window, or could not be read, and exits 1 when there is one. For a release outside,
+measure it, then widen the window in its adapter, in `supportsCodexServer`, or for Prime Agent in the script's
+`HARNESSES`; an unread one is run again later (GitHub answers 403 once its hourly limit for an unsigned caller is used). A new hooked agent needs its npm package in the script's `RELEASES`.
 
 ## Stored-format changes
 

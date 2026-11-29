@@ -37,8 +37,8 @@ const MOOT = "target_removed";
 const MOOT_STATUS = 409;
 
 /**
- * Stores `records` for `session`, one entry per record id, in one step with reading that it is still the stored
- * sign-in; false (nothing kept) when it is not. Call it before handing them to any PC or the service.
+ * Stores `records` for `session`, one entry per record id, in one step with reading that it is still the stored sign-in; false (nothing kept) when it is not. Call it before handing them to any
+ * PC or the service.
  */
 export async function keepUnsent(store: AccountStore, session: AccountSession, records: readonly BlockRecord[]): Promise<boolean> {
   let kept = false;
@@ -78,7 +78,10 @@ export async function postKept(store: AccountStore, session: AccountSession, rec
   const retry = answers.find((settled): settled is PromiseRejectedResult => settled.status === "rejected" && answeredBy(settled.reason) === undefined);
   if (retry !== undefined) throw retry.reason;
   const codes = answers.flatMap((settled) => settled.status === "rejected" ? [answeredBy(settled.reason)] : []);
-  if (codes.some((code) => code !== MOOT)) return "refused";
+  if (codes.some((code) => code !== MOOT)) {
+    console.warn("Ovis: the account service refused the block for good", codes.filter((code) => code !== MOOT).join(", "));
+    return "refused";
+  }
   return codes.length > 0 ? "done" : "sent";
 }
 

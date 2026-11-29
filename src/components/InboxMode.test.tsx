@@ -8,7 +8,7 @@ import machinesFixture from "../../site/demo/fixtures/machines.json";
 import type { HeaderConnection } from "../lib/headerConnection.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import type { SidebarActivity } from "../lib/sidebarActivity.tsx";
-import { InboxConnecting, InboxFootEntry, InboxUnchosen, ThreadTitle, ThreadTop, type ThreadProps } from "./InboxMode.tsx";
+import { InboxConnecting, InboxUnchosen, ThreadTitle, ThreadTop, type ThreadProps } from "./InboxMode.tsx";
 
 const fixture: Machine[] = JSON.parse(JSON.stringify(machinesFixture.machines));
 const statusOf = (moved: Record<string, AgentStatus> = {}): SidebarActivity => ({
@@ -42,6 +42,25 @@ describe("a phone thread's title", () => {
     const markup = title(thread("w1D:p1"));
     expect(said(markup, "thread-name")).toBe("Guard the export button");
     expect(markup).toContain('<span class="visually-hidden">Codex: </span>');
+  });
+
+  it("shows a tab's auto-title in the thread header when the pane has no explicit label", () => {
+    const machines = structuredClone(fixture);
+    machines[0]!.snapshot!.tabs = machines[0]!.snapshot!.tabs.map((tab) =>
+      tab.tab_id === "w1C:t1" ? { ...tab, label: "1 · Agent Inbox Feature Check" } : tab);
+    machines[0]!.snapshot!.panes = machines[0]!.snapshot!.panes.map((pane) =>
+      pane.pane_id === "w1C:p1" ? { ...pane, label: undefined, title: "Claude Code", terminal_title: "Claude Code", terminal_title_stripped: "Claude Code" } : pane);
+    const markup = title(thread("w1C:p1", {}, machines));
+    expect(said(markup, "thread-name")).toBe("Agent Inbox Feature Check");
+  });
+
+  it("keeps a name the user gave the pane in the thread header over the tab's auto-title", () => {
+    const machines = structuredClone(fixture);
+    machines[0]!.snapshot!.tabs = machines[0]!.snapshot!.tabs.map((tab) =>
+      tab.tab_id === "w1C:t1" ? { ...tab, label: "1 · Agent Inbox Feature Check" } : tab);
+    machines[0]!.snapshot!.panes = machines[0]!.snapshot!.panes.map((pane) =>
+      pane.pane_id === "w1C:p1" ? { ...pane, label: "Payments retry" } : pane);
+    expect(said(title(thread("w1C:p1", {}, machines)), "thread-name")).toBe("Payments retry");
   });
 
   it("says the agent's state in the list's words", () => {
@@ -136,14 +155,3 @@ describe("the mode's shell before the app has connected", () => {
   });
 });
 
-describe("the way into the mode at the sidebar's foot", () => {
-  it("is one row of the footer's own that says Open agent inbox", () => {
-    const markup = draw(createElement(InboxFootEntry, { onOpen: () => {} }));
-    expect(markup.match(/<button/g)).toHaveLength(1);
-    expect(markup).toContain('class="btn btn-ghost sidebar-footer-action sidebar-footer-pc inbox-foot-entry"');
-    expect(markup).toContain('<span class="sidebar-footer-pc-name">Open agent inbox</span>');
-    expect(markup.match(/<svg/g)).toHaveLength(1);
-    expect(markup).toMatch(/<svg[^>]*lucide-inbox[^>]*>.*<\/svg><span class="sidebar-footer-pc-name">/s);
-    expect(markup).toMatch(/Open agent inbox<\/span><\/button>$/);
-  });
-});

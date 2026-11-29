@@ -250,6 +250,28 @@
   white-space: nowrap;
 }
 
+/* plan mode after the level, in words on a desktop and as an icon on a phone: it never shrinks, the model's name gives
+   way instead */
+.composer-mode {
+  display: inline-flex;
+  flex: none;
+}
+
+.composer-mode.is-text {
+  align-items: baseline;
+  white-space: nowrap;
+}
+
+.composer-mode svg {
+  width: var(--icon-size-xs);
+  height: var(--icon-size-xs);
+}
+
+/* where the row has no room for that icon, the plan chip's step gives way to it (fitStatus) */
+.composer-surface[data-step-out] .bg-tasks-current {
+  display: none;
+}
+
 .composer-reasoning-dot {
   margin-right: var(--space-2);
 }
@@ -265,10 +287,41 @@
 }
 
 .composer-context {
+  position: relative;
   display: inline-flex;
   flex: none;
   align-items: center;
+  border-radius: var(--radius-pill);
   color: var(--text-dim);
+}
+
+.composer-status:has(.composer-context:focus-visible),
+.composer-status[data-hint] > .composer-status-meta:has(.composer-context:focus-visible),
+.composer-pill:has(.composer-context:focus-visible) {
+  overflow: visible;
+}
+
+.composer-context:focus-visible {
+  outline: var(--ring);
+  outline-offset: var(--ring-offset);
+}
+
+.composer-context:focus-visible::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + var(--space-2));
+  z-index: 2;
+  padding: var(--space-1) var(--space-2);
+  border: var(--hairline) solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-card);
+  color: var(--text-strong);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-tight);
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .composer-context svg {
@@ -575,82 +628,6 @@
   .composer-controls .icon-button:hover:not(:disabled) {
     background: var(--bg-hover);
   }
-}
-
-.composer-strip {
-  --composer-strip-inset: max(var(--radius-2xl), var(--space-5));
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  width: calc(min(100%, var(--chat-w)) - 2 * var(--composer-strip-inset));
-  margin: calc(-1 * var(--space-4)) auto 0;
-  padding: var(--space-5) var(--space-3) var(--space-1);
-  border: var(--hairline) solid var(--border);
-  border-top: 0;
-  border-radius: 0 0 var(--radius-xl) var(--radius-xl);
-  background: var(--bg-elevated);
-  color: var(--text-dim);
-  font-size: var(--fs-xs);
-}
-
-.composer-strip-item {
-  display: inline-flex;
-  flex: 0 1 auto;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  height: var(--chip-h);
-}
-
-.composer-strip-kind {
-  flex: none;
-  padding: 0 var(--space-1);
-  border: var(--hairline) solid var(--border);
-  border-radius: var(--radius-sm);
-}
-
-.composer-strip-branch {
-  margin-inline-start: auto;
-  font-family: var(--font-mono);
-}
-
-.composer-strip-path {
-  display: none;
-}
-
-.composer-strip[data-full-path] .composer-strip-folder-name {
-  display: none;
-}
-
-.composer-strip[data-full-path] .composer-strip-path {
-  display: inline;
-}
-
-.composer-strip[data-measuring] .composer-strip-item {
-  flex: 0 0 auto;
-}
-
-.composer-strip[data-measuring] .composer-strip-text {
-  overflow: visible;
-  text-overflow: clip;
-}
-
-.composer-strip-item svg {
-  flex: none;
-  width: var(--fs-xs);
-  height: var(--fs-xs);
-}
-
-.composer-strip-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  -webkit-user-select: text;
-  user-select: text;
-  -webkit-touch-callout: default;
 }
 
 .composer-menu {

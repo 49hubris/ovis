@@ -389,8 +389,13 @@ export class BrowserTabs {
    * An agent tab for `agent` on `url`: its id once the first address it commits is allowed, or null
    * when it is refused, fails to load or the tabs are at their limit (and then it is gone).
    */
-  async openFor(agent: AgentGrant, url: string): Promise<number | null> {
-    const id = this.open(url, "agent", agent.pane, agent.grant);
+  openFor(agent: AgentGrant, url: string): Promise<number | null> {
+    return this.openLoaded(url, "agent", agent.pane, agent.grant);
+  }
+
+  /** A tab on `url` once it loaded, as `openFor`: a person's own for a web link they clicked (main.ts, Browser for links). */
+  async openLoaded(url: string, profile: BrowserProfile, owner: string | null = null, grant: string | null = null): Promise<number | null> {
+    const id = this.open(url, profile, owner, grant);
     const tab = id === null ? undefined : this.tabs.get(id);
     if (!tab) return null;
     const contents = tab.view.webContents;

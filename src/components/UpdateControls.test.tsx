@@ -2,7 +2,8 @@ import { describe, expect, it, spyOn } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import type { UpdateStatus } from "../../shared/update.ts";
+import { DESKTOP_APP_UPDATES, type UpdateStatus } from "../../shared/update.ts";
+import * as desktopUpdate from "../lib/desktopUpdate.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import type { UpdatesModel } from "../lib/updates.ts";
 import * as herdrUpdate from "../lib/herdrUpdate.ts";
@@ -90,6 +91,13 @@ describe("update failure announcements", () => {
     expect(html).toContain("Check for updates");
   });
 
+  it("keeps an offer this server can install only after a restart polite, as the header's line does", () => {
+    const model = { ...updates({ ...blocked, blocked_reason: null, available: true, latest_version: "0.4.23", latest_revision: "bbbb222" }), failure: "restart" } as unknown as UpdatesModel;
+    const html = render(true, model);
+    expect(html).not.toContain('role="alert"');
+    expect(html).toContain("Restart Ovis on this PC to update from here");
+  });
+
   it("keeps an ordinary update check polite", () => {
     const html = render(true, { ...updates({ ...blocked, blocked_reason: null }), busy: true });
     expect(html).not.toContain('role="alert"');
@@ -116,6 +124,26 @@ describe("update failure announcements", () => {
     }
   });
 
+  it.each(["Download failed", ""])("announces a refused retry once, not again with the failed update's output (%p) still shown", (output) => {
+    const languages = Object.getOwnPropertyDescriptor(navigator, "languages");
+    Object.defineProperty(navigator, "languages", { configurable: true, value: ["en"] });
+    const hook = spyOn(herdrUpdate, "useHerdrUpdate").mockReturnValue({
+      status: { supported: true, phase: "error", server_version: "1.0", binary_version: "1.0", stale: false, output, finished_at: null },
+      error: "The update request was refused", busy: false, request: async () => undefined,
+    });
+    try {
+      const html = renderToStaticMarkup(createElement(SettingsProvider, null,
+        createElement(HerdrUpdateControls, { enabled: true, herdrVersion: "1.0" })));
+      expect(html.match(/role="alert"/g)).toHaveLength(1);
+      expect(html).toMatch(/role="alert">The update request was refused/);
+      expect(html).toContain(output || "printed nothing");
+    } finally {
+      hook.mockRestore();
+      if (languages) Object.defineProperty(navigator, "languages", languages);
+      else Reflect.deleteProperty(navigator, "languages");
+    }
+  });
+
   it.each([true, false])("announces a runtime update that failed without output (bare %p)", (bare) => {
     const languages = Object.getOwnPropertyDescriptor(navigator, "languages");
     Object.defineProperty(navigator, "languages", { configurable: true, value: ["en"] });
@@ -133,6 +161,61 @@ describe("update failure announcements", () => {
       if (languages) Object.defineProperty(navigator, "languages", languages);
       else Reflect.deleteProperty(navigator, "languages");
     }
+  });
+});
+
+describe("About's row for the desktop app itself", () => {
+  const desktopServer = updates({ ...blocked, managed: false, blocked_reason: DESKTOP_APP_UPDATES });
+  const idle: desktopUpdate.AppUpdate = { version: "0.5.8", phase: "idle", update: null, percent: null, error: null };
+  const row = (state: desktopUpdate.AppUpdate | null, model = desktopServer): string => {
+    const hook = spyOn(desktopUpdate, "useDesktopAppUpdate").mockReturnValue(state && { state, installing: false, check: () => undefined, install: () => undefined });
+    try { return render(true, model); } finally { hook.mockRestore(); }
+  };
+
+  it("puts the app's version and Check for updates where the sentence said updates come with the app", () => {
+    const html = row(idle);
+    expect(html).toContain("Running v0.5.8");
+    expect(html).toMatch(/<button type="button" class="btn">Check for updates<\/button>/);
+    expect(html).not.toContain("updates come with the app");
+  });
+
+  it("keeps the sentence in a browser, where there is no app to check", () => {
+    expect(row(null)).toContain("updates come with the app");
+  });
+
+  it("is the server's own row on a server that is not the app's", () => {
+    const html = row(idle, updates({ ...blocked, blocked_reason: null }));
+    expect(html).toContain("Running v0.4.22");
+    expect(html).not.toContain("Running v0.5.8");
+  });
+
+  it("holds Check for updates while it checks and downloads, with the download's progress", () => {
+    expect(row({ ...idle, phase: "checking" })).toMatch(/Checking for updates…<\/span><button type="button" class="btn" disabled="">Check for updates<\/button>/);
+    const downloading = row({ ...idle, phase: "downloading", update: "0.5.9", percent: 42 });
+    expect(downloading).toContain("Downloading Ovis 0.5.9… 42%");
+    expect(downloading).toContain('disabled="">Check for updates');
+    expect(row({ ...idle, phase: "downloading", update: "0.5.9" })).toContain("Downloading Ovis 0.5.9…<");
+  });
+
+  it("offers Restart to Update once the app holds the update", () => {
+    const html = row({ ...idle, phase: "ready", update: "0.5.9" });
+    expect(html).toContain("Ovis 0.5.9 is ready.");
+    expect(html).toMatch(/<button type="button" class="btn btn-primary">Restart to Update<\/button>/);
+    expect(html).not.toContain(">Check for updates<");
+  });
+
+  it("says a failed check in one line, the whole error in its title, and offers the check again", () => {
+    const html = row({ ...idle, phase: "failed", error: "net::ERR_INTERNET_DISCONNECTED\n    at SimpleURLLoaderWrapper" });
+    expect(html).toContain('role="alert"');
+    expect(html).toContain(">The update did not go through: net::ERR_INTERNET_DISCONNECTED<");
+    expect(html).toContain('title="net::ERR_INTERNET_DISCONNECTED');
+    expect(html).toContain(">Check for updates<");
+  });
+
+  it("offers no check from a build that does not update itself", () => {
+    const html = row({ ...idle, phase: "off" });
+    expect(html).toContain("This build of the app does not update itself.");
+    expect(html).not.toContain("<button");
   });
 });
 

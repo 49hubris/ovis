@@ -9,6 +9,7 @@ export const TERMINAL_KO: Record<string, string> = {
   "Searching…": "검색 중…",
   "Pane changed. Search again.": "패널 내용이 변경되었습니다. 다시 검색하세요.",
   "Search moves the pane for every client.": "검색하면 연결된 모든 클라이언트의 패널 화면이 이동합니다.",
+  "This terminal could not be drawn. Reload the page to try again.": "이 터미널을 그릴 수 없습니다. 페이지를 새로 고쳐 다시 시도하세요.",
   "Waiting for terminal input…": "터미널 입력 준비 중…",
   "Paused while you use another window": "다른 창을 쓰는 동안 일시 정지됨",
   "View only while you use another window · click to type": "다른 창을 쓰는 동안 보기 전용 · 클릭하면 입력",
@@ -109,6 +110,8 @@ export const TERMINAL_KO: Record<string, string> = {
   "Move tab left": "탭을 왼쪽으로 이동",
   "Move tab right": "탭을 오른쪽으로 이동",
   "Move to workspace…": "워크스페이스로 이동…",
+  "Bring pane here…": "여기로 패널 가져오기…",
+  "Bring a pane right of {name}": "{name} 오른쪽으로 가져올 패널",
   "Move {tab} to": "{tab} 이동 위치",
   "Tab order did not refresh. Try again.": "탭 순서가 갱신되지 않았습니다. 다시 시도해 주세요.",
   "Jump to bottom": "맨 아래로 이동",
@@ -127,4 +130,6 @@ export const TERMINAL_KO: Record<string, string> = {
   "Codex selected this: Shift+drag copies or quotes it here": "Codex가 선택했습니다. 여기서 복사하거나 인용하려면 Shift+끌기",
   "Codex selected this: Option+drag copies or quotes it here": "Codex가 선택했습니다. 여기서 복사하거나 인용하려면 Option+끌기",
   "Pane {index} of {count}": "창 {count}개 중 {index}번째",
+  "Hand back": "다시 맡기기",
+  "Not handed back: Ovis could not reach this agent. Try again.": "다시 맡기지 못했습니다: Ovis가 이 에이전트에 닿지 못했습니다. 다시 시도하세요.",
 };

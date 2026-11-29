@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { pcHeld } from "./relay/newPcHere.ts";
 import type { DevicePairedEvent, DeviceRemovedEvent, Machine, MachineEvent, PendingKey, RelayPairingRequest, RemotePairingRequest } from "../../shared/machines.ts";
 import type { ServerMessage } from "../../shared/protocol.ts";
 import { ApiError, authenticate, fetchMachines, observePaneSessions, paneSessionEvents, paneSessionsMoving, verifySourceBoot } from "./api.ts";
@@ -23,10 +24,13 @@ import { pruneWaitingSends } from "./sentWaiting.ts";
 import { paneLifetimes } from "./paneLifetime.ts";
 import { displayPaneTitle } from "../components/Sidebar.tsx";
 import { useHeaderConnection, type HeaderConnection } from "./headerConnection.ts";
+import { CarrierDownError } from "./transport.ts";
 import type { usePreferencesSync } from "./preferencesSync.ts";
 import type { useAlertSignals } from "./useAlertSignals.ts";
 
 const POLL_MS = 5000;
+/** A roster read that failed only because the relay carrier is reconnecting stays quiet this long before the card. */
+export const CARRIER_GRACE_MS = 10_000;
 const STREAM_BACKSTOP_MS = 30_000;
 type RosterStreamUpdate = "opened" | "lost" | "closed" | Machine[];
 
@@ -55,7 +59,7 @@ type PaneStatus = Extract<ServerMessage, { type: "pane-status" }>;
 
 function withPaneStatus(machine: Machine, message: PaneStatus): Machine {
   if (!machine.snapshot) return machine;
-  const snapshot = applyPaneStatus(machine.snapshot, message.pane_id, message.agent_status, message.background_tasks, message.background_wait === true, message.plan, message.finish_id, message.finish_epoch, message.context);
+  const snapshot = applyPaneStatus(machine.snapshot, message.pane_id, message.agent_status, message.background_tasks, message.background_wait === true, message.plan, message.finish_id, message.finish_epoch, message.context, message.changed_at);
   return snapshot === machine.snapshot ? machine : { ...machine, snapshot };
 }
 
@@ -102,7 +106,10 @@ export function useMachinesRef({ machines }: { machines: Machine[] }) {
 
 export function useRosterError() {
   const [error, setError] = useState<string | null>(null);
-  return { error, setError };
+  // when the roster last failed on a relay carrier that stayed down CARRIER_GRACE_MS (epoch ms): told beside the PC's
+  // own row, not as the list's error, since the PC never saw those reads
+  const [carrierLost, setCarrierLost] = useState<number | null>(null);
+  return { error, setError, carrierLost, setCarrierLost };
 }
 
 export function useRefetchTimer() {
@@ -112,13 +119,14 @@ export function useRefetchTimer() {
 
 const localConnectedIn = (machines: readonly Machine[]): boolean => machines.some((machine) => machine.id === "local" && machine.state === "connected");
 
-export function useRosterLoader({ locked, healthFailing, rosterIn, setMachines, setMachineRosterLoaded, setError, setLocked, loadHealth, lockedRef, refetchTimer }: {
+export function useRosterLoader({ locked, healthFailing, rosterIn, setMachines, setMachineRosterLoaded, setError, setCarrierLost, setLocked, loadHealth, lockedRef, refetchTimer }: {
   locked: boolean | null;
   healthFailing: boolean;
   rosterIn: () => void;
   setMachines: Dispatch<SetStateAction<Machine[]>>;
   setMachineRosterLoaded: Dispatch<SetStateAction<boolean>>;
   setError: Dispatch<SetStateAction<string | null>>;
+  setCarrierLost: Dispatch<SetStateAction<number | null>>;
   setLocked: Dispatch<SetStateAction<boolean | null>>;
   loadHealth: () => Promise<void>;
   lockedRef: RefObject<boolean | null>;
@@ -128,10 +136,22 @@ export function useRosterLoader({ locked, healthFailing, rosterIn, setMachines, 
   const stream = useRef({ open: false, localConnected: false });
   const polling = useRef<((readNow: boolean) => void) | null>(null);
   const [link, setLink] = useState<RosterLink>({ open: false, before: false });
+  // reads failed on a reconnecting carrier: the header says Reconnecting, and the PC's row waits CARRIER_GRACE_MS from
+  // the first of them (`timer` null once the row says it); the carrier's return reads again at once
+  const carrierDown = useRef<{ timer: number | null } | null>(null);
+  const carrierBack = useCallback(() => {
+    if (carrierDown.current?.timer != null) window.clearTimeout(carrierDown.current.timer);
+    carrierDown.current = null;
+    setCarrierLost(null);
+    // a state setter, like setError in read: it never changes, and the reads that depend on this must not either
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const rosterConnection: HeaderConnection = useHeaderConnection({ scope: "roster", reportedBy: "roster", connected: link.open, connectedBefore: link.before, outputStopped: false });
   const onRosterStream = useCallback((update: RosterStreamUpdate) => {
     setLink((previous) => rosterLinkAfter(previous, update));
-    if (Array.isArray(update)) stateWatch.pushed();
+    // a roster pushed over the carrier proves it is back, though no read has got through: on a busy PC the PC's own
+    // news overtakes every read (SnapshotRequests), and the lost carrier would be told on long after its return
+    if (Array.isArray(update)) { stateWatch.pushed(); carrierBack(); }
     else stateWatch.subscription(update);
     const previous = stream.current.open && stream.current.localConnected;
     if (Array.isArray(update)) stream.current.localConnected = localConnectedIn(update);
@@ -140,9 +160,10 @@ export function useRosterLoader({ locked, healthFailing, rosterIn, setMachines, 
     else if (update === "opened") stream.current = { open: true, localConnected: false };
     else stream.current = { open: false, localConnected: false };
     const slow = stream.current.open && stream.current.localConnected;
+    const reread = update === "opened" && carrierDown.current !== null;
     // Repeated pushed rosters must not postpone the backstop.
-    if (previous !== slow) polling.current?.(!slow && lockedRef.current !== true);
-  }, []);
+    if (previous !== slow || reread) polling.current?.((!slow || reread) && lockedRef.current !== true);
+  }, [carrierBack]);
   const healthFailingRef = useRef(healthFailing);
   useEffect(() => {
     if (healthFailingRef.current === healthFailing) return;
@@ -177,6 +198,7 @@ export function useRosterLoader({ locked, healthFailing, rosterIn, setMachines, 
         rosterIn();
         stateWatch.read(asked);
         setMachineRosterLoaded(true);
+        carrierBack();
         setError(null); setLocked(false);
       }, full ? (next) => {
         // A PC whose own messages keep overtaking its reads would never recover: after RECOVERY_DROPS such
@@ -203,9 +225,19 @@ export function useRosterLoader({ locked, healthFailing, rosterIn, setMachines, 
     }
     catch (err) {
       if (err instanceof ApiError && err.status === 401) { setLocked(true); return; }
+      // an account-joined device on a PC from before it answered this read: the roster comes over the socket alone
+      if (err instanceof ApiError && err.status === 403 && err.code === "local_only") { carrierBack(); setError(null); return; }
+      if (err instanceof CarrierDownError) {
+        if (carrierDown.current?.timer === null) setCarrierLost(Date.now());
+        carrierDown.current ??= { timer: window.setTimeout(() => {
+          if (carrierDown.current) carrierDown.current.timer = null;
+          setCarrierLost(Date.now());
+        }, CARRIER_GRACE_MS) };
+        return;
+      }
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, [rosterIn, reorderCoordinator]);
+  }, [rosterIn, reorderCoordinator, carrierBack]);
   const load = useCallback(() => read(false), [read]);
   loadRef.current = load;
 
@@ -261,7 +293,8 @@ export function useRosterLoader({ locked, healthFailing, rosterIn, setMachines, 
 
   useEffect(() => () => {
     if (refetchTimer.current !== null) window.clearTimeout(refetchTimer.current);
-  }, []);
+    carrierBack();
+  }, [carrierBack]);
   return { snapshotRequests, recovery, reorderCoordinator, load, scheduleRefetch, onRosterStream, rosterConnection };
 }
 
@@ -317,6 +350,8 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
       if (payload.type === "herdr-sidebar") { setAgentRowTokens(payload.agents); return; }
       if (payload.type === "seen") { receiveSeen(payload.finishes); return; }
       if (payload.type === "device-paired") { setPairedNotices((list) => withPairedNotice(list, payload)); return; }
+      // another window of this PC saw it
+      if (payload.type === "device-paired-seen") { setPairedNotices((list) => list.filter((item) => item.event_id !== payload.event_id)); return; }
       if (payload.type === "relay-pairings") { setRelayPairings(payload.pairings); return; }
       if (payload.type === "remote-pairings") { setRemotePairings(payload.pairings); return; }
       if (payload.type === "device-removed") { setRemovedNotices((list) => withPairedNotice(list, payload)); return; }
@@ -367,7 +402,8 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
         if (machine.id === "local") window.dispatchEvent(new Event("herdr-usage-changed"));
         onPaneExited(machine, message, takeNotificationTargetRef);
       }
-      if (message.type === "pane-focused" && followsHerdrFocus({
+      // C3 pin 1 (#16): herdr's focus selects nothing of a PC new in the account here
+      if (message.type === "pane-focused" && !(machine.id === "local" && pcHeld()) && followsHerdrFocus({
         enabled: followFocusRef.current, machineId: machine.id, paneId: message.pane_id, selection: selectionRef.current,
         splitOthers: splitShownRef.current ? otherTargets(splitRef.current) : [], linkPending: pendingLink.current !== null,
         busy: deviceInUse(selectionRef.current), ownMove: movingHerdrFocusOn(machine.id),

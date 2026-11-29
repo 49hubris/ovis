@@ -143,7 +143,8 @@ function BlockNoticeAction({ notice, pc, socket, fleet, own, inFlight, changed, 
       if (session === undefined) return;
       const current = await noticeIdentity(session);
       if (current === null || current.key === null || current.account !== notice.account || !socket.accountOpensAll()) return;
-      const blocks = await notMeBlocks(notice, current.key);
+      const service = indexedAccountService.forSignIn(session);
+      const blocks = await notMeBlocks(notice, current.key, { accountNo: (key) => service.deviceNo(key, AbortSignal.timeout(ANSWER_TIMEOUT_MS)) });
       if (blocks.length === 0) return;
       // kept before any PC or the service gets one, so a closed tab loses none (S32-1)
       setUnstored(false);
@@ -195,7 +196,6 @@ function BlockNoticeAction({ notice, pc, socket, fleet, own, inFlight, changed, 
         if (answer !== undefined) routes.relayed = new Map([[ownId, answer], ...routes.relayed]);
         routes.pcs.delete(ownId);
       }
-      const service = indexedAccountService.forSignIn(session);
       // Every route to a skipped PC: one that is open and reports no capability decides its line, whatever the order.
       const skipped = new Map<string, Machine[]>();
       for (const machine of fleet.machines) {
@@ -379,7 +379,8 @@ export function useAccountDeviceNotices({ machines, machineSessions, selectedMac
     window.addEventListener(ACCOUNT_SIGN_OUT_EVENT, signedOut);
     return () => window.removeEventListener(ACCOUNT_SIGN_OUT_EVENT, signedOut);
   }, []);
-  const readKey = results.size > 0 || shown?.notices.some((notice) => notice.kind === "admit" && notice.open) === true;
+  // read for any admission: an answer needs the key, and a notice of this sign-in's own key is never shown (below)
+  const readKey = results.size > 0 || shown?.notices.some((notice) => notice.kind === "admit") === true;
   useEffect(() => {
     if (!readKey) return;
     let live = true;
@@ -415,8 +416,10 @@ export function useAccountDeviceNotices({ machines, machineSessions, selectedMac
       if (result.fleet.retryService !== undefined || result.delivery.refused) detachedRetries.push([id, result]);
     } else if (!notices.has(result.notice.id)) notices.set(result.notice.id, result.notice);
   }
-  for (const id of notices.keys()) {
-    if (hidden.has(noticeKey(pc.id, id))) notices.delete(id);
+  // this device's own admission, told to another row it holds on that PC: the notice is for the account's other devices
+  const ownSpki = own?.key?.public_spki;
+  for (const [id, notice] of notices) {
+    if (hidden.has(noticeKey(pc.id, id)) || (ownSpki !== undefined && notice.key === ownSpki)) notices.delete(id);
   }
   const renderOutcomes = (id: string, result: BlockResult, dismissed = false) => {
     const { retryService, ...delivered } = result.fleet;

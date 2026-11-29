@@ -11,6 +11,7 @@ import { lastViewedPane } from "./lastViewedPane.ts";
 import type { PaneView } from "./actions.ts";
 import type { Translate } from "./i18n.ts";
 import { storedSelection, storeSelection } from "./useSplitView.ts";
+import { pcHeld, usePcNewness } from "./relay/newPcHere.ts";
 
 type SelectionHint = { machine: string; pane: string; workspace: string } | null;
 /** `keepNote`: a selection the user did not make (a link, a tapped notification, a pane moved, the selection restored on load) leaves the header's note to the landings (the service worker names a tapped pane twice, before and after focus, and the second must not take the first's note away) */
@@ -36,6 +37,8 @@ export function useSelectionState({ initialLink }: { initialLink: AppLink | null
     if (initialLink && (initialLink.workspace || fileFromLink(initialLink))) return null;
     const stored = storedSelection();
     if (initialLink?.create && stored?.machine_id !== initialLink.machine) return null;
+    // C3 pin 1 (#16): no session of a PC new in the account is restored here
+    if ((stored?.machine_id ?? "local") === "local" && pcHeld()) return null;
     return stored?.pane_id ?? null;
   });
   const [notificationViewTarget, setNotificationViewTarget] = useState<NotificationTarget | null>(
@@ -153,13 +156,15 @@ export function useSelectTarget({ selectedMachineId, setConnected, setConnectedB
     selectionSince.current = rosterSeq.current;
   }, []);
   const selectTargetRef = useRef(selectTarget); selectTargetRef.current = selectTarget;
+  const { held } = usePcNewness();
   const lastSeen = useRef<{ machine: string; pane: string; roster: NonNullable<typeof snapshot>; previous: string | null } | null>(null);
   useEffect(() => {
     // An offline PC's cached roster cannot invalidate a selection.
     if (!snapshot || selectedMachine?.state !== "connected") return;
     const seen = lastSeen.current?.machine === selectedMachineId && lastSeen.current.pane === selectedPaneId ? lastSeen.current : null;
-    const fallback = (current: typeof snapshot) => (seen && paneAfterClose(seen.roster, current, seen.pane, seen.previous, (scope, id) => lastViewedPane(scope, selectedMachineId, id)))
-      ?? current.panes.find((pane) => pane.pane_id === current.focused_pane_id)?.pane_id ?? current.panes[0]?.pane_id ?? null;
+    // C3 pin 1 (#16): nothing of a PC new in the account is selected by itself, the selection's fallback included
+    const fallback = (current: typeof snapshot) => selectedMachineId === "local" && held ? null : ((seen && paneAfterClose(seen.roster, current, seen.pane, seen.previous, (scope, id) => lastViewedPane(scope, selectedMachineId, id)))
+      ?? current.panes.find((pane) => pane.pane_id === current.focused_pane_id)?.pane_id ?? current.panes[0]?.pane_id ?? null);
     if (selectedPaneId !== null && snapshot.panes.some((pane) => pane.pane_id === selectedPaneId)) {
       const last = lastSeen.current?.machine === selectedMachineId ? lastSeen.current : null;
       const previous = last && last.pane !== selectedPaneId ? last.pane : (last?.previous ?? null);
@@ -230,7 +235,7 @@ export function useSelectTarget({ selectedMachineId, setConnected, setConnectedB
       setAutoSelected(true);
     }).catch(() => { /* a failed read is not evidence that the pane disappeared */ });
     return () => { cancelled = true; };
-  }, [snapshot, selectedPaneId, selectedMachineId, selectedMachine?.state, linkTick]);
+  }, [snapshot, selectedPaneId, selectedMachineId, selectedMachine?.state, linkTick, held]);
   useEffect(() => {
     storeSelection(selectedMachineId, selectedPaneId);
   }, [selectedMachineId, selectedPaneId]);
@@ -269,7 +274,7 @@ export function useSelectPane({ pendingLink, pendingFile, setLinkLanded, selecti
   return { selectPane };
 }
 
-export function useNotificationTargets({ machinesRef, selectTargetRef, selectionHint, pendingLink, pendingFile, setLinkLanded, linkSince, rosterSeq, setLinkTick, load, onLinkWait }: {
+export function useNotificationTargets({ machinesRef, selectTargetRef, selectionHint, pendingLink, pendingFile, setLinkLanded, linkSince, rosterSeq, setLinkTick, load, onLinkWait, onLanding }: {
   machinesRef: RefObject<Machine[]>;
   selectTargetRef: RefObject<SelectTarget>;
   selectionHint: RefObject<SelectionHint>;
@@ -281,9 +286,16 @@ export function useNotificationTargets({ machinesRef, selectTargetRef, selection
   setLinkTick: Dispatch<SetStateAction<number>>;
   load: () => Promise<void>;
   onLinkWait?: () => void;
+  /** a link or a tapped alert is about to show its place: what lies over the pane gives way to it */
+  onLanding?: () => void;
 }) {
   const onLinkWaitRef = useRef(onLinkWait); onLinkWaitRef.current = onLinkWait;
+  const onLandingRef = useRef(onLanding); onLandingRef.current = onLanding;
   const takeNotificationTarget = useCallback((target: NotificationTarget): void => {
+    const show = (machineId: string, paneId: string | null, view?: PaneView): void => {
+      onLandingRef.current?.();
+      selectTargetRef.current(machineId, paneId, view, true);
+    };
     const wait = (link: AppLink, stale: boolean): void => {
       pendingLink.current = link; pendingFile.current = null; setLinkLanded(false);
       linkSince.current = rosterSeq.current;
@@ -295,21 +307,21 @@ export function useNotificationTargets({ machinesRef, selectTargetRef, selection
     if (target.link) {
       const link = target.link;
       const landing = linkLanding(machinesRef.current, link);
-      if (landing.kind === "select") { selectTargetRef.current(link.machine, landing.pane, link.view ?? undefined, true); return; }
+      if (landing.kind === "select") { show(link.machine, landing.pane, link.view ?? undefined); return; }
       if (sameLink(pendingLink.current, link)) return;
-      selectTargetRef.current(link.machine, null, undefined, true);
+      show(link.machine, null);
       onLinkWaitRef.current?.();
       wait(link, landing.stale);
       return;
     }
     const landing = notificationLanding(machinesRef.current, target);
     if (landing.kind === "select") {
-      selectTargetRef.current(target.machine_id, target.pane_id, target.view, true);
+      show(target.machine_id, target.pane_id, target.view);
       if (target.workspace_id) selectionHint.current = { machine: target.machine_id, pane: target.pane_id, workspace: target.workspace_id };
       return;
     }
     if (sameLink(pendingLink.current, landing.link)) return;
-    selectTargetRef.current(target.machine_id, target.pane_id, target.view, true);
+    show(target.machine_id, target.pane_id, target.view);
     wait(landing.link, landing.stale);
   }, [load]);
   const takeNotificationTargetRef = useRef(takeNotificationTarget); takeNotificationTargetRef.current = takeNotificationTarget;

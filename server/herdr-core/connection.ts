@@ -49,6 +49,9 @@ export class HcError extends Error {
   }
 }
 
+/** An error answer from the core, rather than a local failure to receive the answer. */
+export class HcReplyError extends HcError {}
+
 export function encodeFrame(channel: number, kind: number, payload: Uint8Array | string): Uint8Array {
   const body = typeof payload === "string" ? new TextEncoder().encode(payload) : payload;
   const frame = new Uint8Array(HEADER_BYTES + body.length);
@@ -122,8 +125,9 @@ export interface Channel {
   /** what the viewer's own terminal looks like (hc's `Display`: `fg`, `bg`, `cursor` as `#rrggbb`, `cell` in pixels) */
   facts: (display: Record<string, unknown>) => void;
   /**
-   * Detaches; settles once hc answered with its own CLOSE (what was written before has gone in), the
-   * line ended, or `DEFAULT_TIMEOUT_MS` passed with no answer, which says nothing of hc's side.
+   * Detaches; settles once hc answered with its own CLOSE (what was written before has gone in) or the
+   * line ended. A CLOSE hc leaves unanswered past the connection's timeout ends the line (`timeout`):
+   * hc lets go of every viewer on a connection that went, so no next attach overlaps this one.
    */
   close: () => Promise<void>;
 }
@@ -163,24 +167,41 @@ interface Line {
 /** What the core answered hello with: what it can do is read from `methods` and `features`, never from `version`. */
 export interface HelloInfo { version: string; core: { id: string; name: string }; methods: string[]; features: string[] }
 
+/** What an HcConnection may be told beyond its transport; without them it keeps its defaults. */
+export interface HcConnectionOptions {
+  /** how long hello, each call and each CLOSE wait for hc (default 10 s); a call's own `timeoutMs` still wins */
+  timeoutMs?: number;
+  /**
+   * told once per line, first, when the line ends: the kind it ended for (`closed`, `timeout`,
+   * `bad_frame`, `bad_hello`), before its waiting calls are failed and its channels hear `connection_lost`
+   */
+  onEnd?: (kind: string, message: string) => void;
+}
+
 export class HcConnection {
   private line: Line | null = null;
   private nextId = 1;
   private readonly spawn: () => HcTransport;
+  private readonly timeoutMs: number;
+  private readonly helloTimeoutMs: number;
+  private readonly onEnd: ((kind: string, message: string) => void) | undefined;
 
-  constructor(spawn: () => HcTransport) {
+  constructor(spawn: () => HcTransport, options: HcConnectionOptions = {}) {
     this.spawn = spawn;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.helloTimeoutMs = options.timeoutMs ?? HELLO_TIMEOUT_MS;
+    this.onEnd = options.onEnd;
   }
 
   async hello(): Promise<HelloInfo> {
     return this.current().hello;
   }
 
-  call<M extends HcMethod>(method: M, params: HcMethods[M]["params"], timeoutMs = DEFAULT_TIMEOUT_MS): Promise<HcMethods[M]["result"]> {
+  call<M extends HcMethod>(method: M, params: HcMethods[M]["params"], timeoutMs = this.timeoutMs): Promise<HcMethods[M]["result"]> {
     return this.request<HcMethods[M]["result"]>(method, { ...params }, timeoutMs);
   }
 
-  async open<M extends HcStreamMethod>(method: M, params: HcMethods[M]["params"], handlers: ChannelHandlers, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<{ result: HcMethods[M]["result"]; channel: Channel }> {
+  async open<M extends HcStreamMethod>(method: M, params: HcMethods[M]["params"], handlers: ChannelHandlers, timeoutMs = this.timeoutMs): Promise<{ result: HcMethods[M]["result"]; channel: Channel }> {
     const line = this.current();
     const result = await this.request<HcMethods[M]["result"]>(method, { ...params }, timeoutMs, handlers, line);
     // framed mode always answers with a channel (only plain mode's subscribe has none)
@@ -226,13 +247,7 @@ export class HcConnection {
             return promise;
           }
           const { promise, resolve } = Promise.withResolvers<void>();
-          // a CLOSE hc never answers still lets the caller go: the channel is forgotten, as if answered
-          const timer = setTimeout(() => {
-            if (line.channels.get(id) !== open) return;
-            line.channels.delete(id);
-            line.abandoned.add(id);
-            open.closing?.();
-          }, DEFAULT_TIMEOUT_MS);
+          const timer = setTimeout(() => this.end(line, "timeout", "hc did not answer a CLOSE"), this.timeoutMs);
           open.closing = () => { clearTimeout(timer); resolve(); };
           line.transport.write(encodeFrame(id, FRAME_CLOSE, new Uint8Array(0)));
           return promise;
@@ -289,7 +304,7 @@ export class HcConnection {
       helloFailed(new HcError(kind, message));
       this.end(line, kind, message);
     };
-    const helloTimer = setTimeout(() => fail("timeout", `hc connect did not answer hello within ${HELLO_TIMEOUT_MS}ms`), HELLO_TIMEOUT_MS);
+    const helloTimer = setTimeout(() => fail("timeout", `hc connect did not answer hello within ${this.helloTimeoutMs}ms`), this.helloTimeoutMs);
     void hello.then(() => clearTimeout(helloTimer), () => clearTimeout(helloTimer));
     const readFrame = makeFrameReader((frame) => this.onFrame(line, frame), (reason) => this.end(line, "bad_frame", `hc sent an invalid frame (${reason})`));
     void (async () => {
@@ -378,7 +393,7 @@ export class HcConnection {
       const error = message.error;
       const data = "data" in error && typeof error.data === "object" && error.data !== null ? error.data : null;
       const kind = data && "kind" in data && typeof data.kind === "string" ? data.kind : "error";
-      call.reject(new HcError(kind, "message" in error && typeof error.message === "string" ? error.message : "hc refused the call"));
+      call.reject(new HcReplyError(kind, "message" in error && typeof error.message === "string" ? error.message : "hc refused the call"));
       return;
     }
     const result = "result" in message ? message.result : null;
@@ -395,21 +410,26 @@ export class HcConnection {
   private end(line: Line, kind: string, message: string): void {
     if (line.dead) return;
     line.dead = true;
-    if (this.line === line) this.line = null;
-    for (const call of line.pending.values()) {
-      clearTimeout(call.timer);
-      call.reject(new HcError(kind, message));
+    // told first; what it throws still reaches the caller, but only once the line is cleaned up (a dead line is never ended again)
+    try {
+      this.onEnd?.(kind, message);
+    } finally {
+      if (this.line === line) this.line = null;
+      for (const call of line.pending.values()) {
+        clearTimeout(call.timer);
+        call.reject(new HcError(kind, message));
+      }
+      line.pending.clear();
+      line.early.clear();
+      line.abandoned.clear();
+      const channels = [...line.channels.values()];
+      line.channels.clear();
+      for (const open of channels) {
+        open.closing?.();
+        open.handlers.onClose({ reason: "connection_lost" });
+      }
+      try { line.transport.kill(); } catch { }
     }
-    line.pending.clear();
-    line.early.clear();
-    line.abandoned.clear();
-    const channels = [...line.channels.values()];
-    line.channels.clear();
-    for (const open of channels) {
-      open.closing?.();
-      open.handlers.onClose({ reason: "connection_lost" });
-    }
-    try { line.transport.kill(); } catch { }
   }
 }
 

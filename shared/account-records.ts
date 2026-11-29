@@ -131,7 +131,9 @@ function signingBytes(values: readonly unknown[], domain = ACCOUNT_RECORD_PREFIX
 }
 
 /** Signs with the client's account key; `record.signer` must be that key's public half. */
-export async function signAccountRecord<T extends UnsignedAccountRecord>(record: T, privateKey: CryptoKey): Promise<T & { signature: string }> {
+export async function signAccountRecord<T extends UnsignedAccountRecord>(input: T, privateKey: CryptoKey): Promise<T & { signature: string }> {
+  // One copy is signed and returned, so a caller changing its object during the await cannot split the two
+  const record = { ...input };
   const signature = new Uint8Array(await crypto.subtle.sign(SIGN, privateKey, recordSigningBytes(record) as Uint8Array<ArrayBuffer>));
   const signed = { ...record, signature: toBase64Url(signature) };
   parseAccountRecord(signed);
@@ -179,6 +181,25 @@ export const DEVICE_REGISTER_PREFIX = "ovis-device-register/1";
  */
 export function registerSigningBytes(account: string, key: string, challengeId: string, challenge: string): Uint8Array<ArrayBuffer> {
   return signingBytes([account, key, challengeId, challenge], DEVICE_REGISTER_PREFIX);
+}
+
+export const PC_ADD_PREFIX = "ovis-pc-add/1";
+/**
+ * What a key proof is for. Adding a PC: the one-press admit, a confirm (`PUT` with `confirm: true`), or a `PUT` listing a
+ * PC the account does not list yet. The account's signed list (docs/account-list.md, "On a device"): `list-genesis` for
+ * starting it and `list-claim` for a device's claim of its own key, each with the list id in the place of the server_id;
+ * a genesis names no listing, and a claim names the claimed key there.
+ */
+export type PcAddPurpose = "admit" | "confirm" | "list" | "list-genesis" | "list-claim";
+
+/**
+ * What a sign-in's registered key signs to add a PC once that sign-in is older than ten minutes (docs/account.md, "In
+ * one press"): `ovis-pc-add/1`, then the purpose, the account, the PC's server_id, the listing ID (the one a confirm
+ * names, else the PC's current one, "" when the account lists none), the challenge id and the challenge, laid out as
+ * registerSigningBytes lays out its own. Must stay byte-for-byte equal to the account service's.
+ */
+export function pcAddSigningBytes(purpose: PcAddPurpose, account: string, serverId: string, listingId: string, challengeId: string, challenge: string): Uint8Array<ArrayBuffer> {
+  return signingBytes([purpose, account, serverId, listingId, challengeId, challenge], PC_ADD_PREFIX);
 }
 
 /** Device table P24 (rule R2): the kinds of the PC's safety log. */
@@ -293,7 +314,9 @@ export function isDeviceSafetyRecord(record: SafetyRecord): record is DeviceSafe
 }
 
 /** Signs a block or a lift with the device's account key and gives it its id. */
-export async function signSafetyRecord<T extends UnsignedSafetyRecord>(record: T, privateKey: CryptoKey): Promise<T & { id: string; signature: string }> {
+export async function signSafetyRecord<T extends UnsignedSafetyRecord>(input: T, privateKey: CryptoKey): Promise<T & { id: string; signature: string }> {
+  // One copy gives the bytes, the id and the result, so a caller changing its object during the await cannot split them
+  const record = { ...input };
   const signature = new Uint8Array(await crypto.subtle.sign(SIGN, privateKey, safetySigningBytes(record) as Uint8Array<ArrayBuffer>));
   const signed = { ...record, id: safetyRecordId(record), signature: toBase64Url(signature) };
   parseSafetyRecord(signed);

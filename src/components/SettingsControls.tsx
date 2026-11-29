@@ -5,12 +5,22 @@ import { ChevronDown, ChevronRight, Minus, Plus, RotateCcw, type LucideIcon } fr
 import { DEFAULT_SETTINGS, useSettings, type Settings } from "../lib/settings.ts";
 import { useT } from "../lib/i18n.ts";
 import { focusInOtherModal } from "../lib/useFocusTrap.ts";
+import { useMediaQuery } from "../lib/useMediaQuery.ts";
 
 import "./SettingsControls.css";
 
 export const SettingsQuery = createContext<readonly string[]>([]);
 
 export const SettingsBare = createContext<boolean | "rows">(false);
+
+/**
+ * A touch screen with a phone's short side (500px or less; the smallest tablet's is 744), in either orientation:
+ * no wheel, no keyboard, no large screen.
+ */
+const TOUCH_PHONE_QUERY = "(pointer: coarse) and (max-width: 500px), (pointer: coarse) and (max-height: 500px)";
+
+/** Settings a phone cannot use are left out there, without a word about why. */
+export const useTouchPhone = (): boolean => useMediaQuery(TOUCH_PHONE_QUERY);
 
 const folded = (text: string): string => text.normalize("NFKC").toLocaleLowerCase();
 
@@ -328,6 +338,10 @@ function RowSentence({ row, drawn, children }: { row: HTMLElement; drawn: RefObj
       window.removeEventListener("resize", place);
     };
   }, [row, drawn]);
+  // a copy made while its sentence is already scrolled starts where the sentence is, not at its top
+  useLayoutEffect(() => {
+    if (copy.current && box.current) copy.current.scrollTop = box.current.scrollTop;
+  }, [at]);
   const cut = at === null || at.holes.length === 0 ? undefined
     : `path(evenodd, "M0 0H${at.width}V${at.height}H0Z${at.holes.map((hole) => ` M${hole.left} ${hole.top}H${hole.right}V${hole.bottom}H${hole.left}Z`).join("")}")`;
   return createPortal(
@@ -453,12 +467,12 @@ export function Segmented<T extends string>({ label, value, options, onChange, d
   );
 }
 
-export function ChipToggles({ label, chips }: { label: string; chips: readonly { label: string; title?: string; icon?: LucideIcon; on: boolean; onChange: (on: boolean) => void }[] }) {
+export function ChipToggles({ label, chips, disabled }: { label: string; disabled?: boolean; chips: readonly { label: string; title?: string; icon?: LucideIcon; on: boolean; onChange: (on: boolean) => void }[] }) {
   const sentence = useContext(SettingsRowSentence);
   return (
     <div className="settings-chips" role="group" aria-label={label} aria-describedby={sentence}>
       {chips.map((chip) => (
-        <button key={chip.label} type="button" className="settings-chip" aria-pressed={chip.on} title={chip.title} onClick={() => chip.onChange(!chip.on)}>{chip.icon && <chip.icon aria-hidden="true" />}{chip.label}</button>
+        <button key={chip.label} type="button" className="settings-chip" aria-pressed={chip.on} title={chip.title} disabled={disabled} onClick={() => chip.onChange(!chip.on)}>{chip.icon && <chip.icon aria-hidden="true" />}{chip.label}</button>
       ))}
     </div>
   );
