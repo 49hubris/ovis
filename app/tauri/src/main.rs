@@ -133,9 +133,20 @@ fn start_server(app: &AppHandle) -> Result<String, String> {
     let port = pick_port(&data.join("port"));
     let env = server_env(&hc, &data.join("server"), port);
     let home = app.path().home_dir().unwrap_or_else(|_| data.clone());
-    let core = Command::new(&hc).args(["server", "start"]).current_dir(home).env_clear().envs(&env).output().map_err(|e| format!("herdr-core: {e}"))?;
-    if !core.status.success() {
-        return Err(format!("herdr-core did not start: {}", String::from_utf8_lossy(&core.stderr)));
+    // the core it starts keeps hc's stdout and stderr open: waiting for their end (output()) would wait for the core
+    let core_log = log.lock().unwrap().try_clone().map_err(|e| e.to_string())?;
+    let core = Command::new(&hc)
+        .args(["server", "start"])
+        .current_dir(home)
+        .env_clear()
+        .envs(&env)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(core_log)
+        .status()
+        .map_err(|e| format!("herdr-core: {e}"))?;
+    if !core.success() {
+        return Err(format!("herdr-core did not start ({core}); see logs/ovis.log"));
     }
     step("herdr-core runs");
 
