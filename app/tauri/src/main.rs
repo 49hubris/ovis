@@ -112,6 +112,18 @@ fn pipe_to_log(stream: impl Read + Send + 'static, log: Arc<Mutex<File>>, found:
     });
 }
 
+/// Tauri's resource_dir() answers "unknown path" for an app it did not bundle itself (seen on macOS): then the
+/// payload is found beside the executable, in the .app's `Contents/Resources` or the install folder's `resources`.
+fn bundled_payload(app: &AppHandle) -> Result<PathBuf, String> {
+    if let Ok(dir) = app.path().resource_dir() {
+        return Ok(dir.join("ovis"));
+    }
+    let exe = std::env::current_exe().map_err(|e| format!("the app's own path: {e}"))?;
+    let dir = exe.parent().ok_or("the app's own folder")?;
+    let resources = if cfg!(target_os = "macos") { dir.join("../Resources") } else { dir.join("resources") };
+    Ok(resources.join("ovis"))
+}
+
 /// Starts herdr-core and the Ovis server from the bundled payload (the Electron app's `stage`), and answers the server's address.
 fn start_server(app: &AppHandle) -> Result<String, String> {
     if let Ok(url) = std::env::var("OVIS_URL") {
@@ -119,9 +131,9 @@ fn start_server(app: &AppHandle) -> Result<String, String> {
     }
     let payload = match std::env::var("OVIS_DESKTOP_STAGE") {
         Ok(dir) => PathBuf::from(dir),
-        Err(_) => app.path().resource_dir().map_err(|e| e.to_string())?.join("ovis"),
+        Err(_) => bundled_payload(app)?,
     };
-    let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let data = app.path().app_data_dir().map_err(|e| format!("the app's data folder: {e}"))?;
     fs::create_dir_all(data.join("logs")).map_err(|e| e.to_string())?;
     let log = Arc::new(Mutex::new(OpenOptions::new().create(true).append(true).open(data.join("logs/ovis.log")).map_err(|e| e.to_string())?));
     let started = Instant::now();
@@ -188,6 +200,7 @@ fn main() {
                     let _ = window.navigate(url);
                 }
                 Err(error) => {
+                    eprintln!("Ovis could not start: {error}");
                     let text = js_string_literal(&error);
                     let _ = window.eval(&format!("document.getElementById('status').textContent = {text}"));
                 }
