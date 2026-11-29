@@ -4,18 +4,11 @@
  * UI_EVIDENCE_DIR keeps captures.
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium, type Browser } from "playwright-core";
-import { buildDemoApp } from "./demo-build.ts";
-import { chromePath } from "./chrome-path.ts";
-import { serveDemo } from "./demo-server.ts";
+import { withDemoBrowser, type DemoBrowserSession } from "./demo-browser.ts";
 
-const EVIDENCE = process.env.UI_EVIDENCE_DIR;
-
-async function row(browser: Browser, origin: string, settings: Record<string, unknown>, bridge: boolean, shot: string | null, agentTools = true): Promise<string[]> {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 820 }, locale: "ko-KR", colorScheme: "light" });
+async function row({ newContext, baseUrl: origin, evidence }: DemoBrowserSession, settings: Record<string, unknown>, bridge: boolean, shot: string | null, agentTools = true): Promise<string[]> {
+  const context = await newContext({ viewport: { width: 1280, height: 820 }, locale: "ko-KR", colorScheme: "light" });
   await context.addInitScript((stored) => localStorage.setItem("ovis:settings", stored), JSON.stringify({ language: "ko", theme: "light", ...settings }));
   if (bridge) await context.addInitScript((tools) => {
     (window as unknown as { ovisBrowser: unknown }).ovisBrowser = { agentTools: tools, current: async () => ({ tabs: [], results: [] }), onChange: () => () => {}, close: () => {} };
@@ -32,39 +25,19 @@ async function row(browser: Browser, origin: string, settings: Record<string, un
   if (shot !== null) {
     await select.selectOption("ovis");
     await page.getByText("에이전트가 이 앱의 내장 브라우저에서 자기 탭을 씁니다.", { exact: false }).waitFor();
-    if (EVIDENCE) await page.screenshot({ path: join(EVIDENCE, shot) });
+    if (evidence !== null) await page.screenshot({ path: join(evidence, shot) });
   }
   await context.close();
   return options;
 }
 
-async function main(): Promise<void> {
-  const app = mkdtempSync(join(tmpdir(), "ovis-agent-browser-tool-demo-"));
-  try {
-    await buildDemoApp(app);
-    const index = join(app, "index.html");
-    writeFileSync(index, readFileSync(index, "utf8").replace(/<script type="module"/, () => `<script src="./demo-transport.js"></script>\n    <script type="module"`));
-    const server = serveDemo(app, { prefix: "/" });
-    try {
-      if (EVIDENCE) mkdirSync(EVIDENCE, { recursive: true });
-      const browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ["--no-sandbox"] });
-      try {
-        const origin = `http://127.0.0.1:${server.port}/`;
-        assert.ok(!(await row(browser, origin, {}, false, null)).includes("Ovis 내장 브라우저"), "a browser outside the desktop app is not offered the built-in browser");
-        assert.ok((await row(browser, origin, { agentBrowserTools: { claude: "ovis" } }, false, null)).includes("Ovis 내장 브라우저 (disabled)"), "a choice saved in the desktop app shows on another device, not to be picked");
-        assert.ok(!(await row(browser, origin, { builtInBrowser: false }, true, null)).includes("Ovis 내장 브라우저"), "the desktop app with the setting off does not offer it");
-        assert.ok(!(await row(browser, origin, { builtInBrowser: true }, true, null, false)).includes("Ovis 내장 브라우저"), "a desktop app that cannot let agents in (Windows) does not offer it");
-        assert.ok(!(await row(browser, origin, { builtInBrowser: true, agentBrowserTools: { claude: "ovis" } }, true, null, false)).includes("Ovis 내장 브라우저"), "a choice saved before is not offered where agents cannot be let in");
-        assert.ok(!(await row(browser, origin, { builtInBrowser: false, agentBrowserTools: { claude: "ovis" } }, true, null)).includes("Ovis 내장 브라우저"), "nor with the setting off");
-        assert.ok((await row(browser, origin, { builtInBrowser: true }, true, "agent-built-in-browser-tool-1280-light.png")).includes("Ovis 내장 브라우저"), "the desktop app with the setting on offers it");
-      } finally { await browser.close(); }
-    } finally {
-      await server.stop(true);
-    }
-  } finally {
-    rmSync(app, { recursive: true, force: true });
-  }
-}
-
-await main();
+await withDemoBrowser({ tempPrefix: "ovis-agent-browser-tool-demo-", prefix: "/" }, async (session) => {
+  assert.ok(!(await row(session, {}, false, null)).includes("Ovis 내장 브라우저"), "a browser outside the desktop app is not offered the built-in browser");
+  assert.ok((await row(session, { agentBrowserTools: { claude: "ovis" } }, false, null)).includes("Ovis 내장 브라우저 (disabled)"), "a choice saved in the desktop app shows on another device, not to be picked");
+  assert.ok(!(await row(session, { builtInBrowser: false }, true, null)).includes("Ovis 내장 브라우저"), "the desktop app with the setting off does not offer it");
+  assert.ok(!(await row(session, { builtInBrowser: true }, true, null, false)).includes("Ovis 내장 브라우저"), "a desktop app that cannot let agents in (Windows) does not offer it");
+  assert.ok(!(await row(session, { builtInBrowser: true, agentBrowserTools: { claude: "ovis" } }, true, null, false)).includes("Ovis 내장 브라우저"), "a choice saved before is not offered where agents cannot be let in");
+  assert.ok(!(await row(session, { builtInBrowser: false, agentBrowserTools: { claude: "ovis" } }, true, null)).includes("Ovis 내장 브라우저"), "nor with the setting off");
+  assert.ok((await row(session, { builtInBrowser: true }, true, "agent-built-in-browser-tool-1280-light.png")).includes("Ovis 내장 브라우저"), "the desktop app with the setting on offers it");
+});
 console.log("agent built-in browser tool demo regression passed");
