@@ -210,7 +210,7 @@ sets that hold and **Hand back** releases it; the sidebar marks a held child **S
 (its menu's **Stop agents it called**) and answers `held` (pane, `child_id`, `generation`) and
 `failed` (panes that did not take the hold).
 A driving device can cancel with agent tools off; with them on, the answer also carries the hold's
-`receipt`. A device may also call the five calls itself with `POST /api/fap` (see
+`receipt`. A device may also read, send, interrupt and close through `POST /api/fap` (it opens nothing there) (see
 [the contract](harness-contract.md#fap1)).
 
 The token travels only over the private Unix socket, not HTTP. A same-account program can read

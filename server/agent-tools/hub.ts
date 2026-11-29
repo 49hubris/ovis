@@ -420,21 +420,19 @@ export class AgentToolHub {
    * gets a turn id and a receipt, and a device's FAP read of that turn answers its end. Null for a pane with no agent, and
    * for an ACP child, whose turns its keeper already numbers.
    */
-  async chatSent(pane: string, text: string, who: string, at: number): Promise<{ turn_id: string; receipt: object } | null> {
+  chatSent(pane: string, agent: string, text: string, who: string, at: number): { turn_id: string; receipt: object } | null {
     if (this.closed || this.options.acp.forPane(pane)) return null;
-    const agent = (await sessionSnapshot()).panes.find(candidate => candidate.pane_id === pane)?.agent;
-    if (!agent) return null;
     if (this.ledger.children.has(pane)) this.terminal.personTyped(pane);
-    const row = this.terminal.adopt(pane, agent, `device:${who}`);
+    const row = this.terminal.adopt(pane, agent);
     this.watchCore();
-    return this.terminal.typedByPerson(row, text, at);
+    return this.terminal.typedByPerson(row, `device:${who}`, text, at);
   }
   /** A person's Stop on an ACP child (the chat's hold, design 2.5 step 2), written as their interrupt: its receipt. */
   personHeld(pane: string, who: string): object | null {
     const child = this.options.acp.forPane(pane);
     if (!child) return null;
-    const row: ToolChild = this.ledger.children.get(pane) ?? { run: "", parent: pane, starter: `device:${who}`, harness: child.harness, created: this.now(), drive: "acp", id: child.id, terminal: pane, held: true, turns: [] };
-    return receiptOf(this.ledger.audit({ ...row, principal: "device" }, "interrupt", row.turns.at(-1)?.n ?? null, "held"), "interrupt", null, false, "confirmed");
+    const row: ToolChild = this.ledger.children.get(pane) ?? { run: "", parent: pane, starter: "", harness: child.harness, created: this.now(), drive: "acp", id: child.id, terminal: pane, held: true, turns: [] };
+    return receiptOf(this.ledger.audit({ ...row, starter: `device:${who}`, principal: "device" }, "interrupt", row.turns.at(-1)?.n ?? null, "held"), "interrupt", null, false, "confirmed");
   }
   /**
    * A person on a device (FAP design 5.1, stage 4): the request's own access is the authority, never a token. A device
@@ -459,8 +457,10 @@ export class AgentToolHub {
     const child = this.ledger.children.get(session);
     const acp = this.options.acp.forPane(session);
     if (verb === "read") {
-      // a session's own turns (a child's, or what this device sent) answer through its driver; any other read views it
-      const row = child ?? this.terminal.adoptedRow(session);
+      // a session's own turns (a child's, or what a person sent) answer through its driver, by the turn's own row; any
+      // other read views it
+      const rows = [this.terminal.adoptedRow(session), child].filter(candidate => candidate !== undefined);
+      const row = rows.find(candidate => typeof args.turn === "string" && args.turn.startsWith(`${candidate.id}.`)) ?? (child?.held ? rows[0] : child ?? rows[0]);
       const bound = args.turn !== undefined || args.wait_s !== undefined || args.what === "result";
       if (!row || !bound) return this.view.query("read", args, this.acp.turns, run.id);
       if (args.wait_s !== undefined || args.what === "state") {
@@ -476,31 +476,36 @@ export class AgentToolHub {
           if (!acp.client.connected || !acp.client.session) return refuse("unavailable", "No connected ACP child.");
           const generation = await acp.client.hold(acp.client.session).catch(() => null);
           if (generation === null) return refuse("unavailable", "The keeper could not confirm the hold.");
-          const row: ToolChild = child ?? { run: "", parent: session, starter: run.id, harness: acp.harness, created: this.now(), drive: "acp", id: acp.id, terminal: session, held: true, turns: [] };
-          const record = this.ledger.audit({ ...row, principal: "device" }, "interrupt", row.turns.at(-1)?.n ?? null, "held");
+          const row: ToolChild = child ?? { run: "", parent: session, starter: "", harness: acp.harness, created: this.now(), drive: "acp", id: acp.id, terminal: session, held: true, turns: [] };
+          const record = this.ledger.audit({ ...row, starter: run.id, principal: "device" }, "interrupt", row.turns.at(-1)?.n ?? null, "held");
           return answer("interrupted", { session, turn_id: null, outcome: "stopped", receipt: receiptOf(record, "interrupt", null, false, "confirmed") });
         }
-        if (verb === "close") { await this.options.acp.stop(acp.id); return answer("closed", { session, closed: true }); }
+        if (verb === "close") {
+          await this.options.acp.stop(acp.id);
+          return this.drop({ ...(child ?? { run: "", parent: session, harness: acp.harness, created: this.now(), drive: "acp", id: acp.id, terminal: session, held: true, turns: [] }), starter: run.id, principal: "device" });
+        }
         return refuse("unsupported", "Answer an ACP child from its chat.");
       }
       const pane = (await sessionSnapshot()).panes.find(candidate => candidate.pane_id === session);
       if (!pane?.agent && verb !== "close") return refuse("unknown_session", "No agent runs in that session.");
       // an agent's child a person acts on is theirs from now on (G9)
       if (child) this.terminal.personTyped(session);
-      const row = this.terminal.adopt(session, pane?.agent ?? "", run.id);
+      const row = this.terminal.adopt(session, pane?.agent ?? "");
+      // the row is the pane's, whichever device acts on it: each act is written as its own (design 5.3)
+      const as = { ...row, starter: run.id };
       this.watchCore();
-      if (verb === "send") return isRecord(args.answer) ? refuse("unsupported", "Answer the agent's question in Ovis, where its card is.") : this.terminal.send(row, args);
+      if (verb === "send") return isRecord(args.answer) ? refuse("unsupported", "Answer the agent's question in Ovis, where its card is.") : this.terminal.send(as, args);
       if (verb === "interrupt") {
         const out = await this.terminal.interrupt(row, args.turn);
         if (isRefusal(out)) return out;
         if (out.outcome === "already_ended") return answer("interrupted", { session, turn_id: out.turn_id, outcome: out.outcome });
-        const record = this.ledger.audit(row, "interrupt", row.turns.at(-1)?.n ?? null, out.outcome);
+        const record = this.ledger.audit(as, "interrupt", row.turns.at(-1)?.n ?? null, out.outcome);
         return answer("interrupted", { session, turn_id: out.turn_id, outcome: out.outcome, receipt: receiptOf(record, "interrupt", null, false, out.outcome === "stopped" || out.outcome === "exited" ? "confirmed" : "typed") });
       }
       await (this.options.core ?? hcFapCore).kill(session);
-      const record = this.ledger.audit(row, "close", null);
       this.terminal.release(session);
-      if (child) { this.ledger.children.delete(session); this.ledger.save(); this.runs.revoke(child.run); }
+      if (child) return this.drop({ ...child, starter: run.id, principal: "device" });
+      const record = this.ledger.audit(as, "close", null);
       this.events.emit({ session, type: "session_closed" });
       return answer("closed", { session, closed: true, receipt: receiptOf(record, "close", null, false, "confirmed") });
     });

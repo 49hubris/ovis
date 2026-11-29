@@ -42,8 +42,8 @@ export function deviceFapEvents(who: string, after: { epoch: string; seq: number
   return hub.deviceEvents(who, after, alive, write, signal);
 }
 /** What the chat typed into a pane, as a FAP turn with its receipt (AgentToolHub.chatSent); null where none is kept. */
-export function chatSentThroughFap(pane: string, text: string, who: string, at: number): Promise<{ turn_id: string; receipt: object } | null> {
-  return hub ? hub.chatSent(pane, text, who, at).catch(() => null) : Promise.resolve(null);
+export function chatSentThroughFap(pane: string, agent: string, text: string, who: string, at: number): { turn_id: string; receipt: object } | null {
+  return hub?.chatSent(pane, agent, text, who, at) ?? null;
 }
 /** The receipt of a person's Stop on an ACP child (AgentToolHub.personHeld), or null where agent tools are not running. */
 export function personHeldReceipt(pane: string, who: string): object | null { return hub?.personHeld(pane, who) ?? null; }

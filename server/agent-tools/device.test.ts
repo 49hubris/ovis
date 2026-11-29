@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAP_CONTRACT } from "../../shared/harness-tool.ts";
-import type { HerdrPane } from "../../shared/protocol.ts";
+import type { ConversationTurn, HerdrPane } from "../../shared/protocol.ts";
 import type { Terminal } from "../herdr-core/hc-api.generated.ts";
 import * as herdr from "../herdr/client.ts";
 import { AcpChildren } from "../acp/children.ts";
@@ -11,9 +11,10 @@ import { lineCall } from "../line-call.ts";
 import type { FapCore } from "./drivers/core.ts";
 import { AgentToolHub } from "./hub.ts";
 
-let dir: string, hub: AgentToolHub, token: string, snapshot: { mockRestore(): void };
+let dir: string, hub: AgentToolHub, token: string, snapshot: { mockRestore(): void }, clock: number;
 const terminals = new Map<string, Partial<Terminal>>();
 const sent: { terminal: string; text: string }[] = [];
+let transcript: ConversationTurn[] = [];
 const pressed: string[] = [];
 const killed: string[] = [];
 const core: FapCore = {
@@ -25,11 +26,12 @@ const core: FapCore = {
   events: () => () => {},
 };
 const pane = (pane_id: string, agent: string | null): HerdrPane => ({ pane_id, terminal_id: pane_id, agent, tab_id: "tab", workspace_id: "ws", focused: false, revision: 1, agent_status: "idle" }) as HerdrPane;
-const drive = { id: "phone", role: "drive" as const }, watch = { id: "tablet", role: "watch" as const };
+const drive = { id: "phone", role: "drive" as const }, laptop = { id: "laptop", role: "drive" as const }, watch = { id: "tablet", role: "watch" as const };
 const device = (who: typeof drive | typeof watch, verb: string, args: object = {}) => hub.device({ contract: FAP_CONTRACT, verb, args }, who, new AbortController().signal) as Promise<Record<string, any>>;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "fap-device-"));
+  clock = Date.now(); transcript = [];
   terminals.clear(); sent.length = 0; pressed.length = 0; killed.length = 0;
   // a person's Claude Code pane, and an agent's terminal child
   terminals.set("t7", { address: "t7", labels: { "ovis.owner": "user" }, reported: true, status: { state: "idle" }, turn: 0, finished_ms: null });
@@ -40,7 +42,7 @@ beforeEach(() => {
   token = readFileSync(key.tokenFile, "utf8");
   writeFileSync(join(dir, "children.json"), JSON.stringify([{ id: "c5", terminal: "t5", harness: "claude", parent: "t1", starter: key.id, run: "r5", created: Date.now(), held: false, drive: "terminal", turns: [] }]));
   seed.close();
-  hub = new AgentToolHub({ dir, setting: () => ({ level: "start", depth: 1, harnesses: ["claude"] }), acp: new AcpChildren(join(dir, "acp")), core, which: () => null });
+  hub = new AgentToolHub({ dir, setting: () => ({ level: "start", depth: 1, harnesses: ["claude"] }), acp: new AcpChildren(join(dir, "acp")), core, which: () => null, now: () => clock, conversation: async () => transcript });
   hub.listen();
   snapshot = spyOn(herdr, "sessionSnapshot").mockResolvedValue({ protocol: 22, version: "fixture", agents: [], workspaces: [], tabs: [], layouts: [], panes: [pane("t7", "claude"), pane("t5", "claude"), pane("t9", null)] } as never);
 });
@@ -68,22 +70,48 @@ it("a driving device sends to a person's pane as the person, with a turn id and 
   expect(await device(drive, "ls")).toMatchObject({ kind: "sessions" });
 });
 
-it("an interrupt presses the key only while the turn runs, and a send to an agent's child takes it over", async () => {
+const audit = () => readFileSync(join(dir, "audit.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+
+it("a person's Stop presses the key while the agent works, also on a turn not kept here, and never at rest", async () => {
   expect(await device(drive, "interrupt", { session: "t7" })).toMatchObject({ outcome: "already_ended" });
   expect(pressed).toEqual([]);
-  await device(drive, "send", { session: "t7", task: "count" });
+  // a turn typed in the terminal itself: no FAP turn, but hc says it runs
   terminals.set("t7", { ...terminals.get("t7"), status: { state: "working" } });
   expect(await device(drive, "interrupt", { session: "t7" })).toMatchObject({ kind: "interrupted", outcome: "stopped", receipt: { verb: "interrupt" } });
   expect(pressed).toEqual(["t7"]);
-  expect(await device(drive, "send", { session: "t5", task: "mine now" })).toMatchObject({ kind: "accepted" });
+});
+
+it("each device's act on a pane is written as its own", async () => {
+  await device(drive, "send", { session: "t7", task: "count" });
+  terminals.set("t7", { ...terminals.get("t7"), status: { state: "working" } });
+  await device(laptop, "interrupt", { session: "t7" });
+  expect(audit().filter(row => row.verb !== "turn").map(row => `${row.verb}:${row.run}`)).toEqual(["send:device:phone", "interrupt:device:laptop"]);
+});
+
+it("a send to an agent's child takes it over, and the device reads its own turn there by its id", async () => {
+  const mine = await device(drive, "send", { session: "t5", task: "mine now" });
+  expect(mine).toMatchObject({ kind: "accepted" });
+  expect(await device(drive, "read", { session: "t5", what: "result", turn: mine.turn_id })).toMatchObject({ kind: "state" });
   expect(await lineCall(hub.address, { id: 1, contract: FAP_CONTRACT, token, verb: "send", args: { session: "t5", task: "x" } }, 2000)).toMatchObject({ error: { code: "taken_over" } });
 });
 
-it("the chat's own send becomes a turn with a receipt, and a pane with no agent keeps none", async () => {
-  const typed = await hub.chatSent("t7", "fix the build", "window", Date.now());
-  expect(typed).toMatchObject({ turn_id: expect.stringMatching(/\.1$/), receipt: { verb: "send", via: "terminal" } });
+it("the chat's own sends become turns in the order typed, and a line that starts no turn ends once the agent rests", async () => {
+  expect(hub.chatSent("t7", "claude", "fix the build", "window", clock)).toMatchObject({ turn_id: expect.stringMatching(/\.1$/), receipt: { verb: "send", via: "terminal" } });
+  expect(hub.chatSent("t7", "claude", "/clear", "window", clock)).toMatchObject({ turn_id: expect.stringMatching(/\.2$/) });
   expect(sent).toEqual([]);
-  expect(await hub.chatSent("t9", "ls", "window", Date.now())).toBeNull();
+  expect(await device(drive, "send", { session: "t7", task: "next" })).toMatchObject({ error: { code: "busy" } });
+  clock += 16_000;
+  expect(await device(drive, "send", { session: "t7", task: "next" })).toMatchObject({ kind: "accepted" });
+});
+
+it("a chat turn whose start the agent told before it was written still ends on the agent's own end", async () => {
+  hub.hookTurn("t7", { turn: "began", prompt: "h1" });
+  const typed = hub.chatSent("t7", "claude", "fix the build", "window", clock)!;
+  await Promise.resolve();
+  hub.hookTurn("t7", { turn: "ended", prompt: "h1" });
+  transcript = [{ role: "user", ts: new Date(clock + 10).toISOString(), parts: [{ kind: "text", text: "fix the build" }] }, { role: "assistant", ts: null, parts: [{ kind: "text", text: "fixed" }] }] as ConversationTurn[];
+  terminals.set("t7", { ...terminals.get("t7"), status: { state: "done" }, turn: 1 });
+  expect(await device(drive, "read", { session: "t7", what: "result", turn: typed.turn_id })).toMatchObject({ stop_reason: "end_turn", end_from: "hook", turn_end: "strong", final_message: { text: "fixed" } });
 });
 
 it("closes a person's pane and tells it on the device's events", async () => {
