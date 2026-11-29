@@ -46,7 +46,7 @@ export interface AuditRecord {
   id: string;
   machine: string;
   parent: string;
-  principal: "agent" | "pane" | (string & {});
+  principal: "agent" | "device" | "pane" | (string & {});
   refusal?: RefusalCode;
   run: string;
   stop_reason: string | null;

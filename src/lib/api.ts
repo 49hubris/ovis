@@ -1096,6 +1096,16 @@ export async function holdAcpChild(paneId: string, machineId = "local"): Promise
   await sendJson(machinePath(machineId, "pane/turn/cancel"), "POST", { pane_id: paneId });
 }
 
+/**
+ * POST /api/fap `interrupt`: a person's Stop through the terminal driver (FAP design 2.5, step 2), which presses the
+ * agent's stop key only while hc says its turn runs. True when FAP answered with an outcome; false on a refusal or an
+ * older PC, where the caller presses the Stop key itself as before.
+ */
+export async function fapInterrupt(paneId: string, machineId = "local"): Promise<boolean> {
+  const answer = await (await sendJson(machinePath(machineId, "fap"), "POST", { contract: "fap/1", verb: "interrupt", args: { session: paneId } })).json() as { kind?: unknown };
+  return answer.kind === "interrupted";
+}
+
 /** POST /api/pane/turn/release: hands a stopped ACP child back, for the hold its pane reports (HerdrPane `acp_hold`). */
 export async function releaseAcpChild(paneId: string, hold: AcpHold, machineId = "local"): Promise<void> {
   await sendJson(machinePath(machineId, "pane/turn/release"), "POST", { pane_id: paneId, ...hold });

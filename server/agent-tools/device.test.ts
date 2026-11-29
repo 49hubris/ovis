@@ -1,0 +1,98 @@
+import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FAP_CONTRACT } from "../../shared/harness-tool.ts";
+import type { HerdrPane } from "../../shared/protocol.ts";
+import type { Terminal } from "../herdr-core/hc-api.generated.ts";
+import * as herdr from "../herdr/client.ts";
+import { AcpChildren } from "../acp/children.ts";
+import { lineCall } from "../line-call.ts";
+import type { FapCore } from "./drivers/core.ts";
+import { AgentToolHub } from "./hub.ts";
+
+let dir: string, hub: AgentToolHub, token: string, snapshot: { mockRestore(): void };
+const terminals = new Map<string, Partial<Terminal>>();
+const sent: { terminal: string; text: string }[] = [];
+const pressed: string[] = [];
+const killed: string[] = [];
+const core: FapCore = {
+  run: async () => { throw new Error("not in this test"); },
+  get: async address => (terminals.get(address) as Terminal | undefined) ?? null,
+  send: async (terminal, text) => { sent.push({ terminal, text }); return { turn: 0, status: "working", started: true }; },
+  interrupt: async terminal => { pressed.push(terminal); return { key: "esc", outcome: "stopped" }; },
+  kill: async terminal => { killed.push(terminal); },
+  events: () => () => {},
+};
+const pane = (pane_id: string, agent: string | null): HerdrPane => ({ pane_id, terminal_id: pane_id, agent, tab_id: "tab", workspace_id: "ws", focused: false, revision: 1, agent_status: "idle" }) as HerdrPane;
+const drive = { id: "phone", role: "drive" as const }, watch = { id: "tablet", role: "watch" as const };
+const device = (who: typeof drive | typeof watch, verb: string, args: object = {}) => hub.device({ contract: FAP_CONTRACT, verb, args }, who, new AbortController().signal) as Promise<Record<string, any>>;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "fap-device-"));
+  terminals.clear(); sent.length = 0; pressed.length = 0; killed.length = 0;
+  // a person's Claude Code pane, and an agent's terminal child
+  terminals.set("t7", { address: "t7", labels: { "ovis.owner": "user" }, reported: true, status: { state: "idle" }, turn: 0, finished_ms: null });
+  terminals.set("t5", { address: "t5", labels: { "ovis.fap": "c5" }, reported: true, status: { state: "idle" }, turn: 0, finished_ms: null });
+  const seed = new AgentToolHub({ dir, setting: () => ({ level: "start", depth: 1, harnesses: ["claude"] }), acp: new AcpChildren(join(dir, "acp")), core });
+  const key = seed.runs.reserve();
+  key.bind({ self: "t1", root: key.id, started_by: null, depth: 0, harness: "fixture" });
+  token = readFileSync(key.tokenFile, "utf8");
+  writeFileSync(join(dir, "children.json"), JSON.stringify([{ id: "c5", terminal: "t5", harness: "claude", parent: "t1", starter: key.id, run: "r5", created: Date.now(), held: false, drive: "terminal", turns: [] }]));
+  seed.close();
+  hub = new AgentToolHub({ dir, setting: () => ({ level: "start", depth: 1, harnesses: ["claude"] }), acp: new AcpChildren(join(dir, "acp")), core, which: () => null });
+  hub.listen();
+  snapshot = spyOn(herdr, "sessionSnapshot").mockResolvedValue({ protocol: 22, version: "fixture", agents: [], workspaces: [], tabs: [], layouts: [], panes: [pane("t7", "claude"), pane("t5", "claude"), pane("t9", null)] } as never);
+});
+afterEach(() => { snapshot.mockRestore(); hub.close(); rmSync(dir, { recursive: true, force: true }); });
+
+it("a device's role decides its calls: one that watches only views, and none opens through FAP", async () => {
+  expect(await device(watch, "scope")).toMatchObject({ verbs: ["machines", "harnesses", "ls", "read"] });
+  expect(await device(drive, "scope")).toMatchObject({ verbs: ["machines", "harnesses", "ls", "read", "send", "interrupt", "close"] });
+  expect(await device(watch, "send", { session: "t7", task: "hi" })).toMatchObject({ error: { code: "not_granted" } });
+  expect(await device(drive, "open", { harness: "claude" })).toMatchObject({ error: { code: "unsupported" } });
+  expect(await hub.device({ verb: "scope" }, drive, new AbortController().signal)).toMatchObject({ error: { code: "bad_request" } });
+  expect(sent).toEqual([]);
+});
+
+it("a driving device sends to a person's pane as the person, with a turn id and a receipt, and reads that turn's end", async () => {
+  // a person may type what an agent caller may not: Claude's `!` shell escape
+  const accepted = await device(drive, "send", { session: "t7", task: "! git status" });
+  expect(accepted).toMatchObject({ kind: "accepted", receipt: { verb: "send", via: "terminal", delivery: "started" } });
+  expect(sent).toEqual([{ terminal: "t7", text: "! git status" }]);
+  const audit = readFileSync(join(dir, "audit.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+  expect(audit.at(-1)).toMatchObject({ verb: "send", principal: "device", child: "t7", run: "device:phone" });
+  expect(await device(drive, "read", { session: "t7", what: "result", turn: accepted.turn_id })).toMatchObject({ kind: "state" });
+  // the pane stays the person's: no agent reaches it through the row
+  expect(await lineCall(hub.address, { id: 1, contract: FAP_CONTRACT, token, verb: "send", args: { session: "t7", task: "hi" } }, 2000)).toMatchObject({ error: { code: "not_owner" } });
+  expect(await device(drive, "ls")).toMatchObject({ kind: "sessions" });
+});
+
+it("an interrupt presses the key only while the turn runs, and a send to an agent's child takes it over", async () => {
+  expect(await device(drive, "interrupt", { session: "t7" })).toMatchObject({ outcome: "already_ended" });
+  expect(pressed).toEqual([]);
+  await device(drive, "send", { session: "t7", task: "count" });
+  terminals.set("t7", { ...terminals.get("t7"), status: { state: "working" } });
+  expect(await device(drive, "interrupt", { session: "t7" })).toMatchObject({ kind: "interrupted", outcome: "stopped", receipt: { verb: "interrupt" } });
+  expect(pressed).toEqual(["t7"]);
+  expect(await device(drive, "send", { session: "t5", task: "mine now" })).toMatchObject({ kind: "accepted" });
+  expect(await lineCall(hub.address, { id: 1, contract: FAP_CONTRACT, token, verb: "send", args: { session: "t5", task: "x" } }, 2000)).toMatchObject({ error: { code: "taken_over" } });
+});
+
+it("the chat's own send becomes a turn with a receipt, and a pane with no agent keeps none", async () => {
+  const typed = await hub.chatSent("t7", "fix the build", "window", Date.now());
+  expect(typed).toMatchObject({ turn_id: expect.stringMatching(/\.1$/), receipt: { verb: "send", via: "terminal" } });
+  expect(sent).toEqual([]);
+  expect(await hub.chatSent("t9", "ls", "window", Date.now())).toBeNull();
+});
+
+it("closes a person's pane and tells it on the device's events", async () => {
+  const lines: Record<string, any>[] = [];
+  const stop = new AbortController();
+  const following = hub.deviceEvents("phone", undefined, () => true, line => lines.push(line as Record<string, any>), stop.signal);
+  await device(drive, "send", { session: "t7", task: "hi" });
+  expect(await device(drive, "close", { session: "t7" })).toMatchObject({ kind: "closed", receipt: { verb: "close" } });
+  expect(killed).toEqual(["t7"]);
+  stop.abort(); await following;
+  expect(lines.map(line => line.kind === "event" ? `${line.type}:${line.session}` : line.kind)).toEqual(["missed", "turn_started:t7", "session_closed:t7"]);
+});

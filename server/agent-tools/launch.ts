@@ -1,3 +1,4 @@
+import { refuse } from "../../shared/harness-tool.ts";
 import { join } from "node:path";
 import { browserToolChoices, browserToolCommand, isBrowserToolAgent, mcpLaunchArgs, mcpLaunchConfig, withBrowserToolArgs } from "../../shared/browser-tools.ts";
 import { coreConnection, hcMachine } from "../herdr-core/runtime.ts";
@@ -31,6 +32,21 @@ const extensionSource = (server: { name: string; command: string; args: readonly
 let hub: AgentToolHub | null = null;
 export const OVIS_AGENT_LAUNCH_LABEL = "ovis.agent-launch";
 export function useAgentToolHub(current: AgentToolHub | null): void { hub = current; }
+/** POST /api/fap: a person's device calls FAP with its own access as the authority (AgentToolHub.device). */
+export function fapDevice(input: unknown, who: { id: string; role: "drive" | "watch" }, signal: AbortSignal): Promise<object> {
+  return hub ? hub.device(input, who, signal) : Promise.resolve(refuse("unavailable", "Agent tools are not running on this PC."));
+}
+/** FAP's events for a device's WebSocket (AgentToolHub.deviceEvents); one refusal line where agent tools are not running. */
+export function deviceFapEvents(who: string, after: { epoch: string; seq: number } | undefined, alive: () => boolean, write: (line: object) => void, signal: AbortSignal): Promise<void> {
+  if (!hub) { write(refuse("unavailable", "Agent tools are not running on this PC.")); return Promise.resolve(); }
+  return hub.deviceEvents(who, after, alive, write, signal);
+}
+/** What the chat typed into a pane, as a FAP turn with its receipt (AgentToolHub.chatSent); null where none is kept. */
+export function chatSentThroughFap(pane: string, text: string, who: string, at: number): Promise<{ turn_id: string; receipt: object } | null> {
+  return hub ? hub.chatSent(pane, text, who, at).catch(() => null) : Promise.resolve(null);
+}
+/** The receipt of a person's Stop on an ACP child (AgentToolHub.personHeld), or null where agent tools are not running. */
+export function personHeldReceipt(pane: string, who: string): object | null { return hub?.personHeld(pane, who) ?? null; }
 /** A person typed into `pane` through Ovis: a FAP terminal child there becomes theirs (G9). */
 export function personTypedInto(pane: string): void { hub?.personTyped(pane); }
 export function forgetLocalRun(pane: string, keep?: string): void { if (hcMachine() === null) hub?.runs.forgetTerminal(pane, keep); }

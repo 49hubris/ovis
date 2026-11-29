@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { createServer, type Server, type Socket } from "node:net";
 import { HubConnections, LineStream } from "./connections.ts";
 import { FapEvents } from "./events.ts";
+import { sessionSnapshot } from "../herdr/client.ts";
 import { FAP_CONTRACT, HARNESS_LIMITS, LEGACY_CONTRACT, LEGACY_TOOL_SCHEMAS, STREAM_SCHEMAS, TOOL_SCHEMAS, VIEW_VERBS, answer, harnessVerb, isRecord, isView, legacyVerb, refuse, type Contract, type HarnessToolSetting } from "../../shared/harness-tool.ts";
 import type { ConversationTurn } from "../../shared/protocol.ts";
 import type { FapEvent } from "../../shared/harness-contract.generated.ts";
@@ -106,7 +107,7 @@ export class AgentToolHub {
   private watchCore(): void {
     if (this.watching || this.closed) return;
     this.watching = (this.options.core ?? hcFapCore).events(terminal => {
-      const rows = [...this.ledger.children.values()].filter(row => row.drive === "terminal" && (terminal === null || row.terminal === terminal));
+      const rows = [...this.ledger.children.values(), ...this.terminal.adoptedRows()].filter(row => row.drive === "terminal" && (terminal === null || row.terminal === terminal));
       for (const row of rows) void this.terminal.observe(row).catch(() => undefined);
     });
   }
@@ -362,45 +363,146 @@ export class AgentToolHub {
     const only = typeof args.session === "string" ? args.session : null;
     const mine = (session: string) => (this.ledger.children.get(session)?.starter ?? this.closedBy.get(session)) === run.id && (only === null || session === only);
     const after = isRecord(args.after) ? { epoch: String(args.after.epoch), seq: Number(args.after.seq) } : undefined;
-    return new LineStream(async (write, signal) => {
-      // counted only while it runs: a caller that left before it began holds none of the run's streams
-      this.streams.set(run.id, (this.streams.get(run.id) ?? 0) + 1);
-      const { promise: ended, resolve: end } = Promise.withResolvers<void>();
-      const wake = () => { if (!auth()) end(); };
-      this.wakes.add(wake);
-      let sent = after?.seq ?? 0, live = false;
-      const queued: FapEvent[] = [];
-      const deliver = (event: FapEvent) => {
-        if (!auth()) { end(); return; }
-        if (event.seq > sent && mine(event.session)) write(answer("event", event));
-        sent = Math.max(sent, event.seq);
-      };
-      const off = this.events.listen(event => { if (live) deliver(event); else queued.push(event); });
-      let beat: ReturnType<typeof setInterval> | undefined;
-      signal.addEventListener("abort", () => end(), { once: true });
-      try {
-        const missed = this.events.since(after);
-        if (missed) for (const event of missed) deliver(event);
-        else {
-          sent = this.events.seq;
-          const rows = [...this.ledger.children.values()].filter(row => mine(row.terminal));
-          const sessions = await Promise.all(rows.map(async row => {
-            const state = await this.driverOf(row).state(row, false).catch(() => ({ state: "gone", turn: null }));
-            const last = row.turns.at(-1);
-            return { session: row.terminal, state, turn_id: last ? `${row.id}.${last.n}` : null };
-          }));
-          if (auth()) write(answer("missed", { epoch: this.events.epoch, seq: sent, sessions }));
-        }
-        live = true;
-        for (const event of queued.splice(0)) deliver(event);
-        // only once the stream began with missed or its replay: a heartbeat is never the first line
-        beat = setInterval(() => { if (!auth()) end(); else write(answer("heartbeat", { epoch: this.events.epoch, seq: this.events.seq })); }, HEARTBEAT_MS);
-        if (signal.aborted || !auth()) end();
-        await ended;
-      } finally {
-        off(); clearInterval(beat); this.wakes.delete(wake);
-        this.streams.set(run.id, (this.streams.get(run.id) ?? 1) - 1);
+    return new LineStream((write, signal) => this.follow(run.id, mine, () => [...this.ledger.children.values()], auth, after, write, signal));
+  }
+  /**
+   * The events stream of a person's device, on its WebSocket (stage 4): every session's facts, as the device can already
+   * see every pane; the same lines as a run's stream, ended when the connection or its access ends (`alive`).
+   */
+  deviceEvents(who: string, after: { epoch: string; seq: number } | undefined, alive: () => boolean, write: (line: object) => void, signal: AbortSignal): Promise<void> {
+    return this.follow(`device:${who}`, () => true, () => [...this.ledger.children.values(), ...this.terminal.adoptedRows()], alive, after, write, signal);
+  }
+  /** One stream's lines: `missed` or the replay first, then live events `mine` takes, and a heartbeat every 15 s. */
+  private async follow(key: string, mine: (session: string) => boolean, rowsOf: () => ToolChild[], auth: () => unknown, after: { epoch: string; seq: number } | undefined,
+    write: (line: object) => void, signal: AbortSignal): Promise<void> {
+    const run = { id: key };
+    // counted only while it runs: a caller that left before it began holds none of the run's streams
+    this.streams.set(run.id, (this.streams.get(run.id) ?? 0) + 1);
+    const { promise: ended, resolve: end } = Promise.withResolvers<void>();
+    const wake = () => { if (!auth()) end(); };
+    this.wakes.add(wake);
+    let sent = after?.seq ?? 0, live = false;
+    const queued: FapEvent[] = [];
+    const deliver = (event: FapEvent) => {
+      if (!auth()) { end(); return; }
+      if (event.seq > sent && mine(event.session)) write(answer("event", event));
+      sent = Math.max(sent, event.seq);
+    };
+    const off = this.events.listen(event => { if (live) deliver(event); else queued.push(event); });
+    let beat: ReturnType<typeof setInterval> | undefined;
+    signal.addEventListener("abort", () => end(), { once: true });
+    try {
+      const missed = this.events.since(after);
+      if (missed) for (const event of missed) deliver(event);
+      else {
+        sent = this.events.seq;
+        const rows = rowsOf().filter(row => mine(row.terminal));
+        const sessions = await Promise.all(rows.map(async row => {
+          const state = await this.driverOf(row).state(row, false).catch(() => ({ state: "gone", turn: null }));
+          const last = row.turns.at(-1);
+          return { session: row.terminal, state, turn_id: last ? `${row.id}.${last.n}` : null };
+        }));
+        if (auth()) write(answer("missed", { epoch: this.events.epoch, seq: sent, sessions }));
       }
+      live = true;
+      for (const event of queued.splice(0)) deliver(event);
+      // only once the stream began with missed or its replay: a heartbeat is never the first line
+      beat = setInterval(() => { if (!auth()) end(); else write(answer("heartbeat", { epoch: this.events.epoch, seq: this.events.seq })); }, HEARTBEAT_MS);
+      if (signal.aborted || !auth()) end();
+      await ended;
+    } finally {
+      off(); clearInterval(beat); this.wakes.delete(wake);
+      this.streams.set(run.id, (this.streams.get(run.id) ?? 1) - 1);
+    }
+  }
+  /**
+   * What the chat typed into an agent's terminal, recorded through the terminal driver (design 2.5, step 3): the composer
+   * gets a turn id and a receipt, and a device's FAP read of that turn answers its end. Null for a pane with no agent, and
+   * for an ACP child, whose turns its keeper already numbers.
+   */
+  async chatSent(pane: string, text: string, who: string, at: number): Promise<{ turn_id: string; receipt: object } | null> {
+    if (this.closed || this.options.acp.forPane(pane)) return null;
+    const agent = (await sessionSnapshot()).panes.find(candidate => candidate.pane_id === pane)?.agent;
+    if (!agent) return null;
+    if (this.ledger.children.has(pane)) this.terminal.personTyped(pane);
+    const row = this.terminal.adopt(pane, agent, `device:${who}`);
+    this.watchCore();
+    return this.terminal.typedByPerson(row, text, at);
+  }
+  /** A person's Stop on an ACP child (the chat's hold, design 2.5 step 2), written as their interrupt: its receipt. */
+  personHeld(pane: string, who: string): object | null {
+    const child = this.options.acp.forPane(pane);
+    if (!child) return null;
+    const row: ToolChild = this.ledger.children.get(pane) ?? { run: "", parent: pane, starter: `device:${who}`, harness: child.harness, created: this.now(), drive: "acp", id: child.id, terminal: pane, held: true, turns: [] };
+    return receiptOf(this.ledger.audit({ ...row, principal: "device" }, "interrupt", row.turns.at(-1)?.n ?? null, "held"), "interrupt", null, false, "confirmed");
+  }
+  /**
+   * A person on a device (FAP design 5.1, stage 4): the request's own access is the authority, never a token. A device
+   * that watches gets the view calls; one that drives reads, sends to, interrupts and closes any session, as it can
+   * already type into any pane. Its sends and interrupts on a terminal go through the terminal driver as the person's
+   * own (no takeover, mode or command checks: those guard agents), so they get turn ids, ends and receipts; an agent's
+   * child it touches becomes the person's (G9). It opens nothing through FAP: Ovis's own New session does that.
+   */
+  async device(input: unknown, who: { id: string; role: "drive" | "watch" }, signal: AbortSignal): Promise<object> {
+    if (!isRecord(input) || input.contract !== FAP_CONTRACT || typeof input.verb !== "string" || (input.args !== undefined && !isRecord(input.args))) return refuse("bad_request", "Send {contract: \"fap/1\", verb, args}.");
+    const verb = input.verb, args = (input.args ?? {}) as Record<string, unknown>;
+    if (this.closed) return refuse("unavailable", "The Ovis server did not answer.");
+    const drives = who.role === "drive";
+    if (verb === "scope") return answer("scope", { verbs: drives ? [...VIEW_VERBS, "send", "interrupt", "close"] : [...VIEW_VERBS] });
+    if (verb === "events") return refuse("unsupported", "Events reach a device on its WebSocket (fap-events).");
+    if (!harnessVerb(verb) || !validArgs(TOOL_SCHEMAS[verb], args)) return refuse("bad_request", "Invalid or unexpected argument.");
+    if (verb === "open") return refuse("unsupported", "A device opens agents with Ovis's own New session.");
+    if (!drives && !isView(verb)) return refuse("not_granted", "This device only watches.");
+    const run: Run = { id: `device:${who.id}`, self: "", depth: 0, started_by: null, root: `device:${who.id}`, harness: "device", created_ms: 0 };
+    const session = String(args.session ?? "");
+    if (verb !== "read" && isView(verb)) return this.view.query(verb, args, this.acp.turns, run.id);
+    const child = this.ledger.children.get(session);
+    const acp = this.options.acp.forPane(session);
+    if (verb === "read") {
+      // a session's own turns (a child's, or what this device sent) answer through its driver; any other read views it
+      const row = child ?? this.terminal.adoptedRow(session);
+      const bound = args.turn !== undefined || args.wait_s !== undefined || args.what === "result";
+      if (!row || !bound) return this.view.query("read", args, this.acp.turns, run.id);
+      if (args.wait_s !== undefined || args.what === "state") {
+        const waited = await this.wait(run, row, args.turn, Number(args.wait_s ?? 0), signal);
+        if (args.what === "state" || !("state" in waited)) return waited;
+      }
+      return this.driverOf(row).result(row, args.turn);
+    }
+    return this.serial(run.id, async () => {
+      if (acp) {
+        // an ACP child: a person's Stop is the hold the chat's Stop takes; its words go through its chat
+        if (verb === "interrupt") {
+          if (!acp.client.connected || !acp.client.session) return refuse("unavailable", "No connected ACP child.");
+          const generation = await acp.client.hold(acp.client.session).catch(() => null);
+          if (generation === null) return refuse("unavailable", "The keeper could not confirm the hold.");
+          const row: ToolChild = child ?? { run: "", parent: session, starter: run.id, harness: acp.harness, created: this.now(), drive: "acp", id: acp.id, terminal: session, held: true, turns: [] };
+          const record = this.ledger.audit({ ...row, principal: "device" }, "interrupt", row.turns.at(-1)?.n ?? null, "held");
+          return answer("interrupted", { session, turn_id: null, outcome: "stopped", receipt: receiptOf(record, "interrupt", null, false, "confirmed") });
+        }
+        if (verb === "close") { await this.options.acp.stop(acp.id); return answer("closed", { session, closed: true }); }
+        return refuse("unsupported", "Answer an ACP child from its chat.");
+      }
+      const pane = (await sessionSnapshot()).panes.find(candidate => candidate.pane_id === session);
+      if (!pane?.agent && verb !== "close") return refuse("unknown_session", "No agent runs in that session.");
+      // an agent's child a person acts on is theirs from now on (G9)
+      if (child) this.terminal.personTyped(session);
+      const row = this.terminal.adopt(session, pane?.agent ?? "", run.id);
+      this.watchCore();
+      if (verb === "send") return isRecord(args.answer) ? refuse("unsupported", "Answer the agent's question in Ovis, where its card is.") : this.terminal.send(row, args);
+      if (verb === "interrupt") {
+        const out = await this.terminal.interrupt(row, args.turn);
+        if (isRefusal(out)) return out;
+        if (out.outcome === "already_ended") return answer("interrupted", { session, turn_id: out.turn_id, outcome: out.outcome });
+        const record = this.ledger.audit(row, "interrupt", row.turns.at(-1)?.n ?? null, out.outcome);
+        return answer("interrupted", { session, turn_id: out.turn_id, outcome: out.outcome, receipt: receiptOf(record, "interrupt", null, false, out.outcome === "stopped" || out.outcome === "exited" ? "confirmed" : "typed") });
+      }
+      await (this.options.core ?? hcFapCore).kill(session);
+      const record = this.ledger.audit(row, "close", null);
+      this.terminal.release(session);
+      if (child) { this.ledger.children.delete(session); this.ledger.save(); this.runs.revoke(child.run); }
+      this.events.emit({ session, type: "session_closed" });
+      return answer("closed", { session, closed: true, receipt: receiptOf(record, "close", null, false, "confirmed") });
     });
   }
   private async wait(run: Run, row: ToolChild, turn: unknown, seconds: number, signal: AbortSignal) {

@@ -19,6 +19,7 @@
 import type { AcpChildren } from "../acp/children.ts";
 import { servedStatus, type CodexServers } from "../approvals/codex.ts";
 import { codexDisagrees, sendCodexTextAsData } from "../command-data-send.ts";
+import { chatSentThroughFap } from "../agent-tools/launch.ts";
 import { AGENT_PICKER_MESSAGE, CLAUDE_DIALOG_POLL_MS, CLAUDE_DIALOG_WAIT_MS, claudeDialogClosed, ClaudeDialogRefusal, closeBackslash, closeMention, codexTakesAsData, type createSubmitText, freeAgentInput, freeClaudeBox, freeHermesInput, InputDraftError, modelSwitchText, OMP_REPORT_POLL_MS, OMP_STARTUP_MS, ompStartingUntil, pendingFault, pendingIdentity, pendingText, refusedFirstWrite, submitFraming, untilOmpReported } from "./composer.ts";
 import { grokEcho, grokQueue, sendGrokQueuedNow } from "./grok-queue.ts";
 import { type Client, connectionOf, send } from "./connections.ts";
@@ -1578,11 +1579,16 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
             state: message.delivery === "hold" ? "held" as const : "queued" as const };
           commands.set(claim.key, { hash: claim.hash, at: elapsed(), pending, fault });
         }
-        send(client, {
-          type: "submit-result", id: message.id, pane_id: message.pane_id, ok, ...(accepted ? { pending: accepted } : {}), ...(typedNow ? { typed_now: true as const } : {}), ...(code ? { code, message: text } : {}),
+        const frame = {
+          type: "submit-result" as const, id: message.id, pane_id: message.pane_id, ok, ...(accepted ? { pending: accepted } : {}), ...(typedNow ? { typed_now: true as const } : {}), ...(code ? { code, message: text } : {}),
           ...(ok && sendingAt ? { sending_at: sendingAt } : {}),
           ...(draft ? { draft } : {}), ...(!draft && typeof box === "string" ? { box } : {}),
-        });
+        };
+        // a message typed now is a turn the terminal driver keeps (FAP design 2.5): its id and receipt go with the answer
+        if (ok && !accepted && sendingAt) {
+          void chatSentThroughFap(message.pane_id, message.text, client.data.deviceId ?? "window", Date.parse(sendingAt))
+            .then((fap) => send(client, fap ? { ...frame, turn_id: fap.turn_id, receipt: fap.receipt as Record<string, unknown> } : frame));
+        } else send(client, frame);
       };
       if (!Number.isSafeInteger(message.id) || typeof message.pane_id !== "string" || !message.pane_id
         || typeof message.text !== "string" || typeof message.payload !== "string") {

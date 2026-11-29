@@ -43,7 +43,7 @@ type Launch = Pick<ToolChild, "run" | "starter" | "parent" | "harness" | "versio
 function isLaunch(v: unknown): v is Launch {
   return isRecord(v) && ["run","starter","parent","harness"].every(k => typeof v[k] === "string") && typeof v.created === "number"
     && (v.version === undefined || typeof v.version === "string")
-    && (v.drive === undefined || v.drive === "acp" || v.drive === "sdk" || v.drive === "terminal") && (v.principal === undefined || v.principal === "agent" || v.principal === "pane")
+    && (v.drive === undefined || v.drive === "acp" || v.drive === "sdk" || v.drive === "terminal") && (v.principal === undefined || v.principal === "agent" || v.principal === "pane" || v.principal === "device")
     && (v.hooked === undefined || typeof v.hooked === "boolean") && (v.sdk === undefined || typeof v.sdk === "boolean")
     && (v.place === undefined || v.place === null || isRecord(v.place) && typeof v.place.workspace_id === "string" && typeof v.place.tab_id === "string");
 }

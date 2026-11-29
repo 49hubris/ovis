@@ -26,6 +26,18 @@ export const FAP_RUN_LABEL = "ovis.fap-run";
  * The terminal wire of `kind` from its description file (shared/agents), where an agent caller may have it: its
  * ordinary mode pinned by its launch, told by its hook, or absent (FAP open decision 4); null for any other agent.
  */
+/**
+ * The input rules for a person's pane a device drives (FAP design 5.1): the agent's own where it has a terminal wire,
+ * else plain ones. A person may type the agent's commands, so no prefix is refused for them.
+ */
+function personWire(kind: string): TerminalWire {
+  const wire = terminalWire(kind);
+  return { wire: "terminal", launch: wire?.launch ?? { binary: kind, mode_args: [] }, mode: {}, transcript: wire?.transcript ?? null, turn_end: wire?.turn_end ?? ["terminal"],
+    input: { refuse_prefixes: [], max_chars: wire?.input.max_chars ?? MAX_FIRST_MESSAGE_CHARS, box: wire?.input.box ?? (kind === "claude" ? "claude" : "agent") },
+    interrupt: { only_when: "working" }, tested: wire?.tested ?? { agent: { from: "0.0.0", below: "0.0.0" } } };
+}
+/** The checks that are an agent caller's alone: a person is the one who takes over, and their mode is their own. */
+const PERSON_SKIPS = new Set(["taken_over", "command_prefix", "time_limit", "mode_changed", "mode_unknown"]);
 function wireOf(kind: string): TerminalWire | null {
   const wire = terminalWire(kind);
   return wire && modeHeld(wire) ? wire : null;
@@ -182,10 +194,44 @@ export class TerminalDriver implements SessionDriver {
   constructor(options: TerminalDriverOptions) { this.options = options.trace ? traced(options, options.trace) : options; }
   opens(kind: string): boolean { const wire = wireOf(kind); return wire !== null && this.options.which(wire.launch.binary) !== null; }
 
+  /**
+   * A person's pane a device drives through FAP (design 5.1): the turns its sends start are kept here, in memory, never
+   * in the agents' ledger, so the pane stays the person's and no agent can reach it through the row.
+   */
+  private readonly adopted = new Map<string, ToolChild>();
+  adopt(pane: string, harness: string, by: string): ToolChild {
+    const known = this.adopted.get(pane);
+    if (known && known.harness === harness) return known;
+    const row: ToolChild = { run: "", parent: pane, starter: by, harness, created: this.options.now(), drive: "terminal", principal: "device",
+      id: randomBytes(8).toString("hex"), terminal: pane, held: false, turns: [] };
+    this.adopted.set(pane, row);
+    return row;
+  }
+  adoptedRow(pane: string): ToolChild | undefined { return this.adopted.get(pane); }
+  /**
+   * A task the chat typed itself, with all its own checks (core/pending.ts), recorded as a turn of the pane's person row
+   * so that it has a turn id, an end and a receipt like a FAP send (design 2.5, step 3). `at` is when the chat began
+   * typing it, before the agent could write it down.
+   */
+  async typedByPerson(row: ToolChild, text: string, at: number): Promise<{ turn_id: string; receipt: object }> {
+    const t = await this.options.core.get(row.terminal);
+    const last = row.turns.at(-1);
+    // a turn of this row still open is over once the person sent the next: what it said is no longer asked
+    if (last && last.end === null && last.term) this.ended(row, last, "unknown", "terminal", false);
+    const n = (last?.n ?? 0) + 1;
+    const turn: ToolChild["turns"][number] = { key: null, n, seq: t?.turn ?? 0, end: null, term: { base: t?.turn ?? 0, at, text, began: null, hook: null, ended_at: null } };
+    row.turns.push(turn); this.options.ledger.save();
+    const record = this.options.ledger.audit(row, "send", n);
+    if (t?.status?.state === "working") this.started(row, turn);
+    return { turn_id: `${row.id}.${n}`, receipt: receiptOf(record, "send", null, false, t?.status?.state === "working" ? "started" : "typed") };
+  }
+  adoptedRows(): ToolChild[] { return [...this.adopted.values()]; }
+  release(pane: string): void { this.adopted.delete(pane); }
+
   /** A turn the agent's hook told of, for the terminal it runs in. */
   hookTurn(paneId: string, turn: TurnEvent): void {
     this.options.trace?.({ at: Date.now(), pane: paneId, kind: "hook", turn });
-    const row = this.options.ledger.children.get(paneId);
+    const row = this.options.ledger.children.get(paneId) ?? this.adopted.get(paneId);
     const open = row?.drive === "terminal" ? row.turns.at(-1) : undefined;
     const term = open?.term;
     // the row is written before anything is typed, and Claude may tell of the prompt before hc answers the send
@@ -328,11 +374,11 @@ export class TerminalDriver implements SessionDriver {
 
   async ready(row: ToolChild): Promise<boolean> {
     const t = await this.options.core.get(row.terminal);
-    return !!t && t.finished_ms == null && t.labels[FAP_LABEL] === row.id;
+    return !!t && t.finished_ms == null && (row.principal === "device" || t.labels[FAP_LABEL] === row.id);
   }
   ref(row: ToolChild): SessionRef {
-    return { address: row.terminal, uid: row.id, drive: "terminal", tier: childTier(row.harness, "terminal", row.version ?? null, row.sdk === true), real_tui: "attached", owner: "agent", place: row.place ?? null, machine: "local", harness: row.harness,
-      ...(row.version && { version: row.version }), agent_session_id: this.options.approvals?.toldSession(row.terminal, row.harness)?.session ?? this.options.approvals?.toldMode(row.terminal)?.session ?? null, parent: row.parent, started_by: "agent" };
+    return { address: row.terminal, uid: row.id, drive: "terminal", tier: childTier(row.harness, "terminal", row.version ?? null, row.sdk === true), real_tui: "attached", owner: row.principal === "device" ? "user" : "agent", place: row.place ?? null, machine: "local", harness: row.harness,
+      ...(row.version && { version: row.version }), agent_session_id: this.options.approvals?.toldSession(row.terminal, row.harness)?.session ?? this.options.approvals?.toldMode(row.terminal)?.session ?? null, parent: row.principal === "device" ? null : row.parent, started_by: row.principal === "device" ? "human" : "agent" };
   }
 
   async state(row: ToolChild): Promise<SessionState> {
@@ -352,7 +398,8 @@ export class TerminalDriver implements SessionDriver {
   }
 
   async send(row: ToolChild, args: Record<string, unknown>): Promise<object> {
-    const agent = wireOf(row.harness);
+    const person = row.principal === "device";
+    const agent = person ? personWire(row.harness) : wireOf(row.harness);
     if (!agent) return refuse("unsupported", "This agent cannot be driven in a terminal.");
     const task = String(args.task), key = typeof args.key === "string" ? args.key : null;
     const t = await this.options.core.get(row.terminal);
@@ -360,7 +407,7 @@ export class TerminalDriver implements SessionDriver {
     const c: SendCheck = { row, task, agent, t, last, duplicate: key === null ? undefined : row.turns.find(x => x.key === key), now: this.options.now(),
       approvals: this.options.approvals, settled: () => last !== undefined && t !== null && this.settle(row, last, t),
       freeInput: () => this.freeInput(row, last), sdk: this.server(row)?.serving(row.terminal) === true };
-    const guards = this.options.guards?.send ?? SEND_GUARDS;
+    const guards = (this.options.guards?.send ?? SEND_GUARDS).filter(guard => !person || !PERSON_SKIPS.has(guard.id));
     for (const guard of guards) if (guard.stage === "before") { const refused = await guard.check(c); if (refused) return refused; }
     if (c.duplicate) return c.duplicate.seq === null ? refuse("unavailable", "Delivery of the original prompt is unconfirmed.")
       : answer("accepted", { session: row.terminal, accepted: true, turn_id: `${row.id}.${c.duplicate.n}`, key, duplicate: true });
@@ -450,7 +497,10 @@ export class TerminalDriver implements SessionDriver {
       const t = await this.options.core.get(row.terminal);
       if (!t || t.finished_ms != null) { await this.state(row); return { outcome: "exited", turn_id }; }
       const c: InterruptCheck = { row, t, last, turn_id, approvals: this.options.approvals, settled: () => last !== undefined && this.settle(row, last, t) };
-      for (const guard of this.options.guards?.interrupt ?? INTERRUPT_GUARDS) { const stopped = await guard.check(c); if (stopped) return stopped; }
+      for (const guard of this.options.guards?.interrupt ?? INTERRUPT_GUARDS) {
+        if (row.principal === "device" && PERSON_SKIPS.has(guard.id)) continue;
+        const stopped = await guard.check(c); if (stopped) return stopped;
+      }
     }
     let outcome: string;
     try { outcome = (await this.options.core.interrupt(row.terminal, INTERRUPT_S)).outcome; }
