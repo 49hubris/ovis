@@ -2088,18 +2088,17 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           }
         }
       };
-      const touchScrollRoute = (): "line-api" | "local" | "app-wheel" | "wheel" => {
+      const touchScrollRoute = (): "line-api" | "app-wheel" | "wheel" => {
         if (scrollableMirror() || wheelStateRef.current.omoQuestion) return "line-api";
         const alternate = terminalScreen(term).alternate;
         const mouseTracking = term.modes.mouseTrackingMode !== "none";
-        if ((term.options.scrollback ?? 0) > 0 && !alternate && !mouseTracking) return "local";
         // Codex and Claude Code in fullscreen consume their own wheel reports. Do not infer
         // a one-row step from mouse mode alone: the bridge and other TUIs use it too.
         if (alternate && mouseTracking && (agentRef.current === "codex" || agentRef.current === "claude")) return "app-wheel";
         return "wheel";
       };
       const touchStepPixels = (route = touchScrollRoute()): number =>
-        cellHeight() * (route === "local" || route === "app-wheel" ? 1 : HERDR_MOUSE_SCROLL_LINES);
+        cellHeight() * (route === "app-wheel" ? 1 : HERDR_MOUSE_SCROLL_LINES);
       const onTouchMove = (event: TouchEvent): void => {
         if (!pinchStroke && event.touches.length > 1) {
           cancelTouchRef.current();
@@ -2158,21 +2157,25 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           return;
         }
         if (scrollableMirror() && !fold.active && across !== 0) host.scrollBy(across, 0);
-        const { steps, rest } = wheelSteps(touchPixels + delta, touchStepPixels());
-        touchPixels = rest;
         touchTravel += delta;
         touchVelocity.add(event.timeStamp, touchTravel);
+        if (scrollsOwnHistory()) {
+          term.scrollPixels(delta);
+          return;
+        }
+        const { steps, rest } = wheelSteps(touchPixels + delta, touchStepPixels());
+        touchPixels = rest;
         sendTouchWheels(steps);
       };
+      // history this terminal keeps itself (syncHistory) moves under the finger pixel by pixel, as a real
+      // wheel scrolls it: a wheel dispatched past xterm's viewport would type arrow keys to the program
+      const scrollsOwnHistory = (): boolean => (term.options.scrollback ?? 0) > 0 && !terminalScreen(term).alternate
+        && term.modes.mouseTrackingMode === "none" && !scrollableMirror() && !wheelStateRef.current.omoQuestion;
       const sendTouchWheels = (steps: number): void => {
         if (steps === 0) return;
         const route = touchScrollRoute();
         if (route === "line-api") {
           lineScroll.current?.(-steps * HERDR_MOUSE_SCROLL_LINES);
-          return;
-        }
-        if (route === "local") {
-          term.scrollLines(steps);
           return;
         }
         const target = term.element ?? host;
@@ -2235,7 +2238,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           const route = touchScrollRoute();
           // a one-row step's slow tail is a string of isolated one-row jumps, so that glide stops
           // early; herdr's three-row step keeps its whole glide and its last half step
-          const oneRow = route === "local" || route === "app-wheel";
+          const oneRow = route === "app-wheel";
           const stopVelocity = oneRow ? touchStepPixels(route) / TOUCH_GLIDE_STEP_INTERVAL_MS : undefined;
           let glided = false;
           // the glide belongs to the pane and attach the touch began on: a switch, a lost attach or a
@@ -2253,6 +2256,10 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
             if (route !== touchScrollRoute()) {
               delete host.dataset.touchFling;
               return false;
+            }
+            if (scrollsOwnHistory()) {
+              term.scrollPixels(pixels);
+              return true;
             }
             if (pixels !== 0) glided = true;
             const { steps, rest } = wheelSteps(left + pixels, touchStepPixels(route));

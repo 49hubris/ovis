@@ -27,7 +27,6 @@ import { FrameGate, inputRowState, readScreen, readScreenLines, readsInputRow, t
 import { frameRows } from "../lib/terminalScreen.ts";
 import { outcomeCommand } from "../lib/outcomeChip.ts";
 import { composerLift, greetingMemory, greetingFits, greetingFolder, roomOverComposer, showsGreeting } from "../lib/greeting.ts";
-import { DETACHED, usePaneBranch } from "../lib/paneBranch.ts";
 import { answerHint } from "../lib/promptAnswer.ts";
 import { composerDrafts } from "../lib/composerDraft.ts";
 import { appendQuote, formatTerminalQuote } from "../lib/terminalQuote.ts";
@@ -56,6 +55,7 @@ import { learnFromSend } from "../lib/tabLabels.ts";
 import { useT } from "../lib/i18n.ts";
 import { isAppShortcut } from "../lib/shortcuts.ts";
 import { plainPageDirection } from "../lib/pageScroll.ts";
+import { mirrorWheelReports } from "../lib/wheelSteps.ts";
 import { keyboardTypingField, keyboardUp } from "../lib/keyboard.ts";
 import { keyboardControl } from "../lib/keyboardControl.ts";
 import { OpenFileContext } from "../lib/filePaths.ts";
@@ -106,9 +106,7 @@ export interface PaneTerminalProps {
   plan?: PlanSummary | null;
   backgroundWait?: boolean;
   cwd?: string | null;
-  workspaceId?: string | null;
   workspaceLabel?: string | null;
-  worktreeRepo?: string | null;
   machineName?: string;
   view: PaneView;
   onOpenTerminal?: () => void;
@@ -167,9 +165,7 @@ export function PaneTerminal({
   plan = null,
   backgroundWait = false,
   cwd = null,
-  workspaceId = null,
   workspaceLabel = null,
-  worktreeRepo = null,
   machineName = "",
   view,
   findRequest = 0,
@@ -204,7 +200,6 @@ export function PaneTerminal({
   const commands = usePaneCommands(paneId, agent);
   const openWebRef = useRef((uri: string, shiftKey: boolean) => openWebPage?.(uri, shiftKey, machineId) ?? false);
   openWebRef.current = (uri, shiftKey) => openWebPage?.(uri, shiftKey, machineId) ?? false;
-  const branchWord = usePaneBranch(machineId, workspaceId);
   const machineSessions = useMachineSessions();
   const sessionRef = useRef<MachineSession | null>(null);
   const submitRetention = useContext(PaneSubmitContext);
@@ -939,6 +934,17 @@ export function PaneTerminal({
     socket.sendInput(pane, direction < 0 ? "\x1b[5~" : "\x1b[6~");
   }, []);
 
+  const sendApplicationWheel = useCallback((lines: number): boolean => {
+    const pane = paneRef.current, socket = socketRef.current, term = termRef.current;
+    if (!pane || !term || !socket?.connected || !activeRef.current
+        || !presentedRef.current || chatViewRef.current || modalOpen() || observeRef.current || heldRef.current || endedRef.current
+        || releasedRef.current || secretRef.current !== null || composingRef.current || compositionCommitPendingRef.current) return false;
+    const reports = mirrorWheelReports(mirroredRef.current === true, agentRef.current, lines, term.cols, term.rows);
+    if (reports === null) return false;
+    socket.sendInput(pane, reports);
+    return true;
+  }, []);
+
   useLayoutEffect(() => {
     if (!controls || !active || !paneId) return;
     const current: PaneControls = {
@@ -1149,6 +1155,7 @@ export function PaneTerminal({
           pageScroll={chatView ? undefined : pageScroll}
           lineScroll={chatView ? undefined : lineScroll}
           onApplicationPage={sendApplicationPage}
+          onApplicationWheel={sendApplicationWheel}
           enabled={presented && connected && outputReady && !chatView && !held && !ended && !released && !unsupported}
           interactive={!viewOnly && !secretActive && !viewportSearching} search={searchState} onError={setInputError} />}
         {paneId !== null && chatMounted && (
@@ -1303,9 +1310,6 @@ export function PaneTerminal({
           key={paneId}
           paneId={paneId}
           inert={peek !== null}
-          cwd={cwd}
-          branch={branchWord === DETACHED ? t("Detached HEAD") : branchWord}
-          worktreeRepo={worktreeRepo}
           autoFocus={active && !autoSelected && !coarse}
           active={active}
           agent={agent}
