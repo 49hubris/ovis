@@ -403,7 +403,21 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-demo-", afterTransport: `\n  
     assert.deepEqual(placed, [true], "the terminal's bar sits at the screen's bottom here, with the room that takes");
     assert.deepEqual(await atScreenBottom(), placed, "a bar that stops floating has that room again without a resize");
     assert.deepEqual(await keysOf(page), MIGRATED_KEYS);
-    console.log("PASS a Custom bar floats as Lean's does when its style says so, in the editor and in the terminal, and goes back with Basic's");
+    // the layouts as well: Lean floats, and Basic, back across the screen, has its room at the bottom again
+    const chooseLayout = async (name: string): Promise<void> => {
+      const main = await openMainSettings(page);
+      await main.getByRole("group", { name: "Key bar layout", exact: true }).getByRole("button", { name, exact: true }).tap();
+      await closeSettings(page, main);
+    };
+    await chooseLayout("Lean");
+    assert.deepEqual(await terminalBars(), [true], "Lean floats");
+    await chooseLayout("Basic");
+    assert.deepEqual(await terminalBars(), [false]);
+    assert.deepEqual(await atScreenBottom(), placed, "from Lean to Basic the bar has its room at the screen's bottom again without a resize");
+    await chooseLayout("Custom");
+    assert.deepEqual(await keysOf(page), MIGRATED_KEYS, "Custom brings the bar set aside back");
+    assert.deepEqual(await atScreenBottom(), placed);
+    console.log("PASS a Custom bar floats as Lean's does when its style says so, in the editor and in the terminal, and goes back with Basic's; a bar that stops floating, by its style or its layout, keeps its room at the screen's bottom");
 
     let dialog = await openSettings(page);
     let editor = dialog.locator(".key-bar-settings");
