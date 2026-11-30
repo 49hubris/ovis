@@ -25,7 +25,7 @@ export interface ToolChild {
   readonly hooked?: boolean;
   /** a terminal child launched on the agent's own server (the Codex app server), its rank (a) source */
   readonly sdk?: boolean;
-  /** the PC the child runs on (shared/machines.ts id), absent for this one; its address here is `<that id>/<address there>` */
+  /** the PC the child runs on (shared/machines.ts id), absent for this one; its address names that PC (`<id>/t3`, or hc's `<name>/t3`) */
   readonly machine?: string;
   /** a child another PC's own Ovis runs (drivers/remote.ts): its session as that Ovis described it, by its own address */
   readonly remote?: SessionRef;

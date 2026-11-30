@@ -15,7 +15,7 @@ import type { TurnEvent } from "../approvals/hub.ts";
 import { paneConversation } from "../conversation.ts";
 import type { HarnessCommand } from "./harnesses.ts";
 import { PANE_RUN, PEER_RUN, RunStore, type Run } from "./runs.ts";
-import { crossPcCards, type Card, type CardAsk, type CrossPcCards } from "./cards.ts";
+import { cardShows, crossPcCards, type Card, type CardAsk, type CrossPcCards } from "./cards.ts";
 import { RemoteDriver } from "./drivers/remote.ts";
 import { terminalWire } from "../../shared/agent-descriptions.ts";
 import { Ledger, receiptOf, type ToolChild } from "./ledger.ts";
@@ -38,8 +38,6 @@ const FREE_INPUT_MS = 20_000;
 const HEARTBEAT_MS = 15_000;
 /** a paired device's id (devices.ts): the only caller another PC's agent may come through */
 const DEVICE_ID = /^[0-9a-f]{16}$/;
-/** the longest task a card for another PC shows in full (cards.ts) */
-const CARD_TASK_MAX = 4_000;
 /** settles with `promise`, or after `ms`, or when `signal` aborts, whichever is first */
 function within(promise: Promise<unknown>, ms: number, signal: AbortSignal): Promise<void> {
   return new Promise(done => {
@@ -596,7 +594,7 @@ export class AgentToolHub {
     if (!pc || pc.kind === "local") return refuse("bad_request", "No such PC: the machines call lists them.");
     if (typeof args.key !== "string") return refuse("bad_request", "A start on another PC needs a key: a person answers its card, and the same key reads the outcome.");
     if (args.place !== undefined || args.wait_s !== undefined) return refuse("unsupported", "A session on another PC shows in that PC's Other terminals, and its turns are waited on with read.");
-    if (typeof args.task === "string" && args.task.length > CARD_TASK_MAX) return refuse("bad_request", "A task for another PC must fit on its card: at most 4000 characters.");
+    if (typeof args.task === "string" && !cardShows(args.task)) return refuse("bad_request", "A task for another PC must show in full on its card: at most 4000 characters, no control characters.");
     if (run.started_by !== null && this.now() - (this.ledger.children.get(run.self)?.created ?? run.created_ms) >= HARNESS_LIMITS.child_minutes * 60_000) return refuse("time_limit", "This child no longer starts new work.");
     // a machine with no Ovis has only what hc tells: an agent whose mode no launch argument pins cannot be held there
     if (pc.kind === "hc" && terminalWire(kind)?.mode.pinned === undefined) return refuse("unsupported", "This agent's mode cannot be held on a PC with no Ovis.");
@@ -658,7 +656,8 @@ export class AgentToolHub {
     const receipt = receiptOf(this.ledger.audit(row, "open", null), "open", ask.key, false, "confirmed");
     this.events.emit({ session: row.terminal, type: "session_opened" });
     const there = row.remote ? this.remote.takeOpened(row.terminal) : undefined;
-    if (there) return answer("session", { session: driver.ref(row), state: there.state, sent: there.sent ?? null, ...(isRecord(there.send_error) && { send_error: there.send_error }), receipt });
+    // that PC numbered the first turn under the card's id: the caller knows it by its own key
+    if (there) return answer("session", { session: driver.ref(row), state: there.state, sent: isRecord(there.sent) ? { ...there.sent, key: ask.key } : null, ...(isRecord(there.send_error) && { send_error: there.send_error }), receipt });
     const accepted: Record<string, unknown> | null = ask.task !== null ? await driver.send(row, { task: ask.task, key: ask.key }) as Record<string, unknown> : null;
     if (accepted?.kind === "refusal") return answer("session", { session: driver.ref(row), state: await driver.state(row, false), sent: null, send_error: accepted.error, receipt });
     const sent = accepted ? { accepted: true, turn_id: accepted.turn_id, key: accepted.key, duplicate: accepted.duplicate } : null;

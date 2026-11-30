@@ -91,7 +91,7 @@ it("an Allow starts exactly what the card showed, once, on that PC's own Ovis as
   const pending = call("open", ask);
   expect(answer(await card, 1)).toBe("answered");
   const opened = await pending;
-  expect(opened).toMatchObject({ kind: "session", session: { address: "m-desk/t21", machine: "m-desk", harness: "claude", owner: "agent" }, sent: { accepted: true }, receipt: { verb: "open" } });
+  expect(opened).toMatchObject({ kind: "session", session: { address: "m-desk/t21", machine: "m-desk", harness: "claude", owner: "agent" }, sent: { accepted: true, key: "k1" }, receipt: { verb: "open" } });
   expect(toB).toHaveLength(1);
   expect(toB[0]).toMatchObject({ verb: "open", caller: { run: expect.any(String) }, args: { harness: "claude", task: "say hi", cwd: tmpdir() } });
   expect(runs[0]).toMatchObject({ argv: ["/bin/claude", "--permission-mode", "default"], no_parent: true });

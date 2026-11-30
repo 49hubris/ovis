@@ -589,10 +589,20 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
         target.searchParams.delete("recheck");
         target.searchParams.set("profile-recheck", "0");
       }
+      let sent: BodyInit | null | undefined = ["GET", "HEAD"].includes(request.method) ? undefined : request.body;
+      // a person's FAP call reaches that PC as theirs: the `pc` principal (`caller`) is an approved agent start's, made by
+      // this server alone after a card (agent-tools/drivers/remote.ts), and never passed on for a device
+      if (path === "fap") {
+        const text = await request.text();
+        let call: unknown = null;
+        try { call = JSON.parse(text); } catch { /* answered below as not a call */ }
+        if (!isJsonObject(call) || "caller" in call) return fail("bad_request", "A device calls FAP on another PC as itself.", 400);
+        sent = text;
+      }
       const untrack = manager.trackTerminal(id, () => abort.abort());
       const moved = path === "workspace/move" && request.method === "POST" ? manager.refreshAfterMove(id) : null;
       try {
-        const response = await fetch(target, { method: request.method, headers, body: ["GET", "HEAD"].includes(request.method) ? undefined : request.body, redirect: "error", signal: AbortSignal.any([request.signal, abort.signal, AbortSignal.timeout(path === "runtime/move/install" ? 200_000 : slowMachinePath(path) ? 165_000 : 75_000)]) });
+        const response = await fetch(target, { method: request.method, headers, body: sent, redirect: "error", signal: AbortSignal.any([request.signal, abort.signal, AbortSignal.timeout(path === "runtime/move/install" ? 200_000 : slowMachinePath(path) ? 165_000 : 75_000)]) });
         if (moved && response.ok) moved();
         if (movePath && request.method !== "GET" && response.ok) manager.moveOfferSoon(id);
         const etag = response.headers.get("etag");

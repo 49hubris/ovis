@@ -24,8 +24,10 @@ export const CARD_COOLDOWN_MS = 2 * 60_000;
 export const CARD_SETTLE_MS = 1_000;
 /** settled cards kept so that a repeated call with the same key gets the same outcome */
 const CARDS_KEPT = 256;
-/** the most of a task the card shows: a longer one is refused before a card is raised (hub.ts) */
+/** the most of a task the card shows */
 export const CARD_TASK_MAX = 4_000;
+/** Whether the card can show this task in full: one it cannot is refused before any card is raised (hub.ts). */
+export function cardShows(task: string | null): boolean { return task === null || task.length <= CARD_TASK_MAX && showable(task); }
 
 export interface CardAsk {
   /** the run that asked, and the pane it asked from (where the card shows) */
@@ -120,8 +122,8 @@ export class CrossPcCards {
     const { option_index: index } = body;
     if (body.option_indices !== undefined || body.custom_text !== undefined || body.step_back !== undefined || body.step_next !== undefined
       || body.step_index !== undefined || body.draft !== undefined || (index !== 0 && index !== 1)) return "invalid";
-    // a task the card cannot show in full is never allowed from it, nor an Allow that came before the card could be read
-    if (index === 1 && (!shownWhole(card.ask) || this.now() - card.created < CARD_SETTLE_MS)) return "invalid";
+    // an Allow that came before the card could be read is a click meant for something else
+    if (index === 1 && this.now() - card.created < CARD_SETTLE_MS) return "invalid";
     this.decide(card, { state: index === 1 ? "approved" : "denied", by });
     return "answered";
   }
@@ -154,27 +156,19 @@ export class CrossPcCards {
   }
 }
 
-function shownWhole(ask: CardAsk): boolean {
-  return ask.task === null || ask.task.length <= CARD_TASK_MAX && showable(ask.task);
-}
-
 const TITLE = own("Start an agent on another PC");
 const ALLOW = own("Allow once");
 const DENY = own("Deny");
-const INCOMPLETE = own("This request cannot be shown in full. Press F4 in the terminal to read it.");
 
 /** The card as the chat draws it: who asks, which PC, which agent, the folder and the task, with Deny first and Allow once. */
 export function crossPcCard(card: Card): InteractivePrompt {
   const { ask } = card;
-  const whole = shownWhole(ask);
   const reach = own(ask.machine.kind === "hc" ? "no Ovis there: the terminal only" : "its own Ovis runs it");
-  const body: CardText = whole
-    ? own("Asked by: {caller}\nPC: {pc} ({reach})\nAgent: {harness}\nFolder: {folder}\nTask: {task}\n\nAllowing opens one session there; what the agent sends it later needs no card.", {
+  const body: CardText = own("Asked by: {caller}\nPC: {pc} ({reach})\nAgent: {harness}\nFolder: {folder}\nTask: {task}\n\nAllowing opens one session there; what the agent sends it later needs no card.", {
       caller: ask.caller, pc: ask.machine.name, reach, harness: ask.wire ? `${ask.harness} (${ask.wire})` : ask.harness,
-      folder: ask.cwd ?? own("the PC's home folder"), task: ask.task ?? own("(none)") })
-    : INCOMPLETE;
+      folder: ask.cwd ?? own("the PC's home folder"), task: ask.task ?? own("(none)") });
   const question = own("Start {harness} on {pc}?", { harness: ask.harness, pc: ask.machine.name });
-  const options = whole ? [DENY, ALLOW] : [DENY];
+  const options = [DENY, ALLOW];
   return {
     id: card.id, agent: "ovis", kind: "approval", title: englishOf(TITLE), question: englishOf(question), body: englishOf(body),
     options: options.map(label => ({ label: englishOf(label), description: null })), multi_select: false, custom_option_index: null,

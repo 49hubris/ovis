@@ -2,6 +2,7 @@ import { answer, isRecord, refuse } from "../../../shared/harness-tool.ts";
 import type { SessionRef, SessionState } from "../../../shared/harness-contract.generated.ts";
 import { readCappedJson } from "../../remote-json.ts";
 import type { ToolChild } from "../ledger.ts";
+import { PANE_RUN } from "../runs.ts";
 import type { Interrupted, Launch, Refusal, SessionDriver } from "./driver.ts";
 
 /** the most of one answer from another PC's FAP: a result carries at most 64 KiB of the child's words */
@@ -61,7 +62,7 @@ export class RemoteDriver implements SessionDriver {
     this.opened.set(ref.address, opened);
     const there = ref.address.slice(machine.length + 1);
     return { id: ref.uid ?? there, terminal: ref.address, harness: kind, ...(ref.version && { version: ref.version }), parent: run.self, starter: run.id, run: "",
-      created: this.options.now(), held: false, turns: [], drive: ref.drive, principal: "agent", machine, remote: { ...ref, address: there } };
+      created: this.options.now(), held: false, turns: [], drive: ref.drive, principal: run.harness === PANE_RUN ? "pane" : "agent", machine, remote: { ...ref, address: there } };
   }
   async ready(row: ToolChild, signal: AbortSignal): Promise<boolean> {
     const read = await this.call(row.machine!, row.starter, "read", { session: there(row), what: "state" }, signal);
