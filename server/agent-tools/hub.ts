@@ -375,8 +375,6 @@ export class AgentToolHub {
     const row = this.ledger.children.get(session);
     if (!row) return this.notAChild(run, session, verb);
     if (row.starter !== run.id) return refuse("not_owner", "Not your child.");
-    // opened under an "Always allow" the owner took back: it may be read, stopped and closed, never given more work
-    if (verb === "send" && row.grant && !this.cards.granted(row.grant)) return refuse("not_granted", "The owner took back always allow for that PC: this session takes no more tasks.");
     if (row.remote) return this.serial(run.id, () => this.onRemote(row, call, allowed, deny, signal));
     const driver = this.driverOf(row);
     // a child that ended by itself is still closed by its parent: its row, token and events end with it
@@ -405,11 +403,19 @@ export class AgentToolHub {
       if (!allowed()) return deny();
       if (this.ledger.children.get(session) !== row || !(await driver.ready(row, signal))) return refuse("unknown_session", "The child has ended.");
       if (verb === "send" && !allowed()) return deny();
+      if (verb === "send" && this.revokedGrant(row)) return this.revokedGrant(row)!;
       if (verb === "send") return isRecord(args.answer) ? driver.answer(row, args.answer) : driver.send(row, args);
       const refused = await driver.close(row, signal);
       if (refused) return refused;
       return this.drop(row, call.legacy === "stop" ? "stop" : "close");
     });
+  }
+  /**
+   * A child opened under an "Always allow" the owner took back: it may be read, stopped and closed, never given more work.
+   * Read in the run's own queue, right before the send goes, so a send queued before the removal is refused too.
+   */
+  private revokedGrant(row: ToolChild): Refusal | null {
+    return row.grant && !this.cards.granted(row.grant) ? refuse("not_granted", "The owner took back always allow for that PC: this session takes no more tasks.") : null;
   }
   /** Drops a closed child: its audit row, its row and token, and its session_closed unless its end already told it. */
   private drop(row: ToolChild, verb: "close" | "stop" = "close") {
@@ -480,7 +486,7 @@ export class AgentToolHub {
           const last = row.turns.at(-1);
           return { session: row.terminal, state, turn_id: last ? `${row.id}.${last.n}` : null };
         }));
-        if (auth()) write(answer("missed", { epoch: this.events.epoch, seq: sent, sessions }));
+        if (auth() && !signal.aborted) write(answer("missed", { epoch: this.events.epoch, seq: sent, sessions }));
       }
       live = true;
       for (const event of queued.splice(0)) deliver(event);
@@ -529,6 +535,8 @@ export class AgentToolHub {
     if (verb === "events") return refuse("unsupported", "Events reach a device on its WebSocket (fap-events).");
     if (!harnessVerb(verb) || !validArgs(TOOL_SCHEMAS[verb], args)) return refuse("bad_request", "Invalid or unexpected argument.");
     if (verb === "open") return refuse("unsupported", "A device opens agents with Ovis's own New session.");
+    // a session of another machine (`<machine>/<terminal>`) is that PC's: a device drives it through that PC, as its panes
+    if (typeof args.session === "string" && args.session.includes("/")) return refuse("unsupported", "A session on another PC is driven through that PC.");
     if (!drives && !isView(verb)) return refuse("not_granted", "This device only watches.");
     const run: Run = { id: `device:${who.id}`, self: "", depth: 0, started_by: null, root: `device:${who.id}`, harness: "device", created_ms: 0 };
     const session = String(args.session ?? "");
@@ -667,7 +675,7 @@ export class AgentToolHub {
     if (!going && card.outcome !== null) return Promise.resolve();
     if (!going) {
       going = this.startOn(card).then(out => { card.outcome = out; }, () => { card.outcome = refuse("unavailable", "The start on that PC failed midway: it may or may not have started there. Look at that PC."); })
-        .finally(() => this.cards.save());
+        .finally(() => { this.cards.save(); this.launching.delete(card.id); });
       this.launching.set(card.id, going);
     }
     return going;
@@ -678,6 +686,7 @@ export class AgentToolHub {
     const pc = (this.options.machines?.() ?? []).find(m => m.id === ask.machine.id);
     // everything the card stood on is read again: the grant, the run, and the PC, which must still be the one it named
     const regranted = () => this.closed || this.setting.level !== "start" || !this.setting.harnesses.includes(ask.harness) || !run || run.depth >= this.setting.depth || !this.runs.run(ask.run)
+      || (card.grant !== undefined && card.state.state === "approved" && card.state.by.startsWith("always:") && !this.cards.granted(card.grant))
       ? refuse("not_granted", "The grant changed after the card was answered.") : null;
     const changed = regranted();
     if (changed || !run) return changed ?? refuse("not_granted", "The run that asked has ended.");
@@ -697,7 +706,8 @@ export class AgentToolHub {
     const there = row.remote ? this.remote.takeOpened(row.terminal) : undefined;
     // that PC numbered the first turn under the card's id: the caller knows it by its own key
     if (there) return answer("session", { session: driver.ref(row), state: there.state, sent: isRecord(there.sent) ? { ...there.sent, key: ask.key } : null, ...(isRecord(there.send_error) && { send_error: there.send_error }), receipt });
-    const accepted: Record<string, unknown> | null = ask.task !== null ? await driver.send(row, { task: ask.task, key: ask.key }) as Record<string, unknown> : null;
+    const stopped = regranted();
+    const accepted: Record<string, unknown> | null = ask.task === null ? null : stopped ?? await driver.send(row, { task: ask.task, key: ask.key }) as Record<string, unknown>;
     if (accepted?.kind === "refusal") return answer("session", { session: driver.ref(row), state: await driver.state(row, false), sent: null, send_error: accepted.error, receipt });
     const sent = accepted ? { accepted: true, turn_id: accepted.turn_id, key: accepted.key, duplicate: accepted.duplicate } : null;
     return answer("session", { session: driver.ref(row), state: await driver.state(row, false), sent, receipt });
@@ -709,6 +719,7 @@ export class AgentToolHub {
   private async onRemote(row: ToolChild, call: FapCall, allowed: () => boolean, deny: () => Refusal, signal: AbortSignal): Promise<object> {
     const { verb, args } = call;
     if (!allowed()) return deny();
+    if (verb === "send" && this.revokedGrant(row)) return this.revokedGrant(row)!;
     if (verb === "send" && isRecord(args.answer)) return this.remote.answer();
     const { session: _session, ...rest } = args;
     const out = await this.remote.forward(row, verb, rest, signal);
