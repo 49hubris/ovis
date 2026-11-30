@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
 import { DEFAULT_KEY_BAR_ITEMS, KEY_BAR_ITEMS_MAX, KEY_BAR_LEAN_ITEMS, keyBarItemId, sanitizeKeyBarItems, type KeyBarItem } from "./keyBar.ts";
-import { dropSlot, editKeyBar, isOwnKey, KEY_BAR_OWN_MAX, KEY_BAR_UNDO_MAX, KEY_PALETTE_BASIC, KEY_PALETTE_FUNCTION, ownKeys, pushUndo, sameKeyBarState, type KeyBarEditState, type KeyBarUndoStep } from "./keyBarEdit.ts";
+import { dropSlot, editKeyBar, isOwnKey, KEY_BAR_OWN_MAX, ownKeysFull, KEY_BAR_UNDO_MAX, KEY_PALETTE_BASIC, KEY_PALETTE_FUNCTION, ownKeys, pushUndo, sameKeyBarState, type KeyBarEditState, type KeyBarUndoStep } from "./keyBarEdit.ts";
 
 const ESC: KeyBarItem = { type: "key", key: "Escape" };
 const TAB: KeyBarItem = { type: "key", key: "Tab" };
@@ -39,6 +39,16 @@ describe("dropping a key on the bar", () => {
   it("moves a key the bar already has instead of adding it twice", () => {
     expect(editKeyBar(bar([ESC, TAB, CTRL]), { type: "place", item: ESC, slot: 2 }).keyBarItems).toEqual([TAB, CTRL, ESC]);
     expect(editKeyBar(bar([ESC, TAB, CTRL]), { type: "place", item: CTRL, slot: 0 }).keyBarItems).toEqual([CTRL, ESC, TAB]);
+  });
+
+  it("keeps a key just made in My keys when the bar is full, and puts it nowhere on the bar", () => {
+    const fullBar: KeyBarItem[] = Array.from({ length: KEY_BAR_ITEMS_MAX }, (_, index) => ({ type: "text", text: `line ${index}`, enter: false }));
+    const made = editKeyBar(bar(fullBar), { type: "place", item: STATUS, slot: 0 });
+    expect(made.keyBarItems).toBe(fullBar);
+    expect(made.keyBarOwnKeys).toEqual([STATUS]);
+    // one of the palette's keys is kept nowhere
+    const state = bar(fullBar);
+    expect(editKeyBar(state, { type: "place", item: TAB, slot: 0 })).toBe(state);
   });
 
   it("leaves My keys as they are when a key of the bar only changes place, full or not", () => {
@@ -88,12 +98,23 @@ describe("moving and removing a key", () => {
     expect(editKeyBar(bar([...KEY_BAR_LEAN_ITEMS], [STATUS], [ESC, STATUS]), { type: "forget", id: id(STATUS) })).toEqual(bar([...KEY_BAR_LEAN_ITEMS], [], [ESC]));
   });
 
-  it("lets the oldest of My keys go when a key leaving the bar would make one too many", () => {
+  it("leaves a key of the person's own on the bar when My keys have no room to keep it, and drops none to make room", () => {
     const kept: KeyBarItem[] = Array.from({ length: KEY_BAR_OWN_MAX }, (_, index) => ({ type: "text", text: `line ${index}`, enter: false }));
-    const off = editKeyBar(bar([ESC, STATUS], kept), { type: "remove", id: id(STATUS) });
-    expect(off.keyBarOwnKeys).toHaveLength(KEY_BAR_OWN_MAX);
-    expect(off.keyBarOwnKeys.at(-1)).toEqual(STATUS);
-    expect(off.keyBarOwnKeys[0]).toEqual(kept[1]!);
+    const state = bar([ESC, STATUS], kept);
+    for (const edit of [{ type: "remove", id: id(STATUS) }, { type: "reset" }] as const) {
+      expect(editKeyBar(state, edit)).toBe(state);
+      expect(ownKeysFull(state, edit)).toBe(true);
+    }
+    // a key My keys already keep, or one that is not the person's own, leaves as ever
+    expect(ownKeysFull(state, { type: "remove", id: id(ESC) })).toBe(false);
+    expect(editKeyBar(bar([ESC, kept[0]!], kept), { type: "remove", id: id(kept[0]!) })).toEqual(bar([ESC], kept));
+    expect(editKeyBar(bar([ESC, kept[0]!], kept), { type: "reset" }).keyBarOwnKeys).toBe(kept);
+    expect(ownKeysFull(bar([ESC, STATUS]), { type: "remove", id: id(STATUS) })).toBe(false);
+  });
+
+  it("shows every key of the person's own in My keys, those only the bar holds past the limit too", () => {
+    const kept: KeyBarItem[] = Array.from({ length: KEY_BAR_OWN_MAX }, (_, index) => ({ type: "text", text: `line ${index}`, enter: false }));
+    expect(ownKeys(bar([ESC, STATUS], kept))).toEqual([...kept, STATUS]);
   });
 
   it("hands back the same state when an edit changes nothing, so no undo step is made of it", () => {

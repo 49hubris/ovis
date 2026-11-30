@@ -7,7 +7,7 @@ import "./VoiceInput.css";
 import { KEY_BAR_ITEMS_MAX, keyBarItemId, keyBarItemLabel, keyBarLayoutOf, type KeyBarItem } from "../lib/keyBar.ts";
 import { watchKeyDrag } from "../lib/keyBarDrag.ts";
 import { carryKey, putCarriedKeyDown, trackCarriedKey, type CarriedKey } from "../lib/keyBarDrop.ts";
-import { editKeyBar, KEY_BAR_OWN_MAX, KEY_PALETTE_BASIC, KEY_PALETTE_FUNCTION, ownKeys, pushUndo, sameKeyBarState, type KeyBarEdit, type KeyBarEditState, type KeyBarUndoStep } from "../lib/keyBarEdit.ts";
+import { editKeyBar, KEY_BAR_OWN_MAX, KEY_PALETTE_BASIC, KEY_PALETTE_FUNCTION, ownKeys, ownKeysFull, pushUndo, sameKeyBarState, type KeyBarEdit, type KeyBarEditState, type KeyBarUndoStep } from "../lib/keyBarEdit.ts";
 import { NO_STICKY_MODIFIERS } from "../lib/keys.ts";
 import { loadSettings, useSettings, wantsVoiceInput } from "../lib/settings.ts";
 import { SETTINGS_STORAGE_KEY } from "../lib/themeBoot.ts";
@@ -75,7 +75,7 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
   const apply = (edit: KeyBarEdit): boolean => {
     const before = storedState(own());
     const after = editKeyBar(before, edit);
-    setNote(null);
+    setNote(ownKeysFull(before, edit) ? t("My keys is full. Delete one first.") : null);
     if (after === before) return false;
     update(after);
     // as it was saved, which is what a later Undo compares the bar with
@@ -85,11 +85,13 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
     return true;
   };
   const place = (item: KeyBarItem, slot: number): boolean => {
-    const placed = apply({ type: "place", item, slot });
+    const changed = apply({ type: "place", item, slot });
     const bar = own().keyBarItems;
-    if (placed) showNext.current = keyBarItemId(item);
-    else if (bar.length >= KEY_BAR_ITEMS_MAX && !bar.some((held) => keyBarItemId(held) === keyBarItemId(item))) setNote(t("The key bar is full."));
-    return placed;
+    const placed = bar.some((held) => keyBarItemId(held) === keyBarItemId(item));
+    if (placed && changed) showNext.current = keyBarItemId(item);
+    // a key just made is in My keys all the same
+    else if (!placed && bar.length >= KEY_BAR_ITEMS_MAX) setNote(t("The key bar is full."));
+    return changed;
   };
   // Undo takes back the editor's own changes only. A change of the bar from anywhere else (another
   // tab's edit, a layout chosen elsewhere) ends what can be undone, even when the bar later reads

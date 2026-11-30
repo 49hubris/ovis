@@ -138,6 +138,7 @@ export const SETTINGS_KO: Record<string, string> = {
   "Microphone": "마이크",
   "Move {name} left": "{name} 왼쪽으로 옮기기",
   "Move {name} right": "{name} 오른쪽으로 옮기기",
+  "My keys is full. Delete one first.": "내 키가 가득 찼습니다. 먼저 하나를 지우세요.",
   "My keys is full. Delete a key to make a new one.": "내 키가 가득 찼습니다. 새로 만들려면 키를 하나 지우세요.",
   "The key bar is full.": "키 바가 가득 찼습니다.",
   "The mic and the keyboard key stay at the right end.": "마이크와 키보드 키는 오른쪽 끝에 고정되어 있습니다.",

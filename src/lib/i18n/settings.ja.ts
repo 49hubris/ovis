@@ -138,6 +138,7 @@ export const SETTINGS_JA: Record<string, string> = {
   "Microphone": "マイク",
   "Move {name} left": "{name} を左へ移動",
   "Move {name} right": "{name} を右へ移動",
+  "My keys is full. Delete one first.": "マイキーがいっぱいです。先に 1 つ削除してください。",
   "My keys is full. Delete a key to make a new one.": "マイキーがいっぱいです。新しく作るにはキーを 1 つ削除してください。",
   "The key bar is full.": "キーバーがいっぱいです。",
   "The mic and the keyboard key stay at the right end.": "マイクとキーボードキーは右端に固定されています。",
