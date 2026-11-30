@@ -3,6 +3,7 @@ import type { PaneContext, SessionSnapshot } from "../../shared/protocol.ts";
 import type { DeviceStore } from "../devices.ts";
 import type { AcpChildren } from "../acp/children.ts";
 import { acpPrompt } from "../approvals/acp.ts";
+import { crossPcCards } from "../agent-tools/cards.ts";
 import { ping, HerdrError } from "../herdr/client.ts";
 import { windowsControlBinary } from "../windows-control.ts";
 import { capabilities } from "../runtime/capabilities.ts";
@@ -81,7 +82,8 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
   const fapEvents = createFapEvents();
   const promptWatch = createPromptWatch({ clients, read: async (pane, panes) => {
     const child = options.acp?.forPane(pane.pane_id);
-    return child ? acpPrompt(child)?.id ?? null : shownPromptText(pane, panes, { codexHome: options.codexHome, openCodeStateDir: options.openCodeStateDir, openCodeState: watchedOpenCode, ompLookups: watchedOmp, answers: options.openCodeState });
+    // an ACP child that asks for a start on another PC shows that card before its keeper's (shownPromptText does it for any other pane)
+    return child ? crossPcCards.shown(pane.pane_id)?.id ?? acpPrompt(child)?.id ?? null : shownPromptText(pane, panes, { codexHome: options.codexHome, openCodeStateDir: options.openCodeStateDir, openCodeState: watchedOpenCode, ompLookups: watchedOmp, answers: options.openCodeState });
   } });
 
   const stopAcp = options.acp?.onStatus(child => {

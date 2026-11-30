@@ -12,7 +12,7 @@ import { OWNER_LABEL, newLayoutId, newShellLabels } from "../../herdr-core/layou
 import { WORKTREE_LABEL } from "../../herdr-core/worktrees.ts";
 import type { TurnEvent } from "../../approvals/hub.ts";
 import { receiptOf, type Ledger, type ToolChild } from "../ledger.ts";
-import { PANE_RUN, type RunStore } from "../runs.ts";
+import { PANE_RUN, PEER_RUN, type RunStore } from "../runs.ts";
 import { untrusted } from "../turns.ts";
 import type { FapCore } from "./core.ts";
 import type { FapEvents } from "../events.ts";
@@ -129,6 +129,13 @@ interface TerminalDriverOptions {
    * just cancelled, which Claude puts back and which may then be cleared; any other text there throws. Tests give their own.
    */
   readonly freeInput?: (paneId: string, kind: string, sent: string | null, mayType: () => boolean) => Promise<void>;
+  /**
+   * Another machine of this PC's herdr-core (`hc machine add`), with no Ovis of its own: its children run there through
+   * hc (`on`), with no hook (this PC's hook socket is not there) and no transcript reader (its files are not here), so
+   * hc's status and turn reports and the screen are all there is to go by (FAP design 8, tier C). `id`: the PC's id in
+   * Ovis, `hc`: herdr-core's own id for it.
+   */
+  readonly machine?: { readonly id: string; readonly hc: string };
   /** the guards a send and an interrupt pass; tests take one out at a time (G12) */
   readonly guards?: { readonly send?: readonly Guard<SendCheck>[]; readonly interrupt?: readonly Guard<InterruptCheck>[] };
 }
@@ -319,10 +326,13 @@ export class TerminalDriver implements SessionDriver {
     const wire = wireOf(kind);
     const executable = wire ? this.options.which(wire.launch.binary) : null;
     if (!wire || !executable) return refuse("unsupported", "This agent cannot be opened in a terminal for an agent here.");
-    const parent = await this.options.core.get(run.self);
+    const { machine } = this.options;
+    // a run of another PC has no terminal here, and a child on another machine none of its parent's there
+    const parent = run.self && !machine ? await this.options.core.get(run.self) : null;
     const placed = await this.place(args.place, parent);
     if ("error" in placed) { key.cancel(); return placed; }
-    const env = { OVIS_AGENT_SOCKET: this.options.address, OVIS_AGENT_TOKEN_FILE: key.tokenFile };
+    // a child on another machine cannot reach this PC's agent tools
+    const env: Record<string, string> = machine ? {} : { OVIS_AGENT_SOCKET: this.options.address, OVIS_AGENT_TOKEN_FILE: key.tokenFile };
     const output = await this.options.version(executable, { cwd, env });
     const changed = regranted();
     if (changed) { key.cancel(); return changed; }
@@ -342,7 +352,7 @@ export class TerminalDriver implements SessionDriver {
     let terminal: Terminal;
     try {
       // no_notify: hc would otherwise type a note into the parent agent when this child ends
-      terminal = await this.options.core.run({ argv, cwd, env, parent: run.self, no_notify: true,
+      terminal = await this.options.core.run({ argv, cwd: cwd || null, env, ...(parent ? { parent: run.self } : { no_parent: true }), ...(machine && { on: machine.hc }), no_notify: true,
         labels: { ...placed.labels, [FAP_LABEL]: uid, [FAP_RUN_LABEL]: key.id, [OWNER_LABEL]: "agent" } });
     } catch {
       if (program) this.options.servers?.codex?.forget(pending);
@@ -351,7 +361,8 @@ export class TerminalDriver implements SessionDriver {
     this.options.approvals?.rebind(pending, terminal.address);
     if (program) this.options.servers?.codex?.rebind(pending, terminal.address);
     const row: ToolChild = { run: key.id, parent: run.self, starter: run.id, harness: kind, ...(version && { version }), created: this.options.now(), drive: "terminal",
-      principal: run.harness === PANE_RUN ? "pane" : "agent", id: uid, terminal: terminal.address, held: false, turns: [], place: placed.ref, hooked, ...(program && { sdk: true }) };
+      principal: run.harness === PANE_RUN ? "pane" : run.harness === PEER_RUN ? "pc" : "agent", id: uid, terminal: terminal.address, held: false, turns: [], place: placed.ref, hooked, ...(program && { sdk: true }),
+      ...(machine && { machine: machine.id }) };
     if (typeof args.key === "string") this.options.runs.rememberStart(run.id, args.key, key.id);
     this.options.ledger.children.set(row.terminal, row); this.options.ledger.save();
     const deadline = this.options.now() + READY_MS;
@@ -394,7 +405,7 @@ export class TerminalDriver implements SessionDriver {
     return !!t && t.finished_ms == null && (row.principal === "device" || t.labels[FAP_LABEL] === row.id);
   }
   ref(row: ToolChild): SessionRef {
-    return { address: row.terminal, uid: row.id, drive: "terminal", tier: childTier(row.harness, "terminal", row.version ?? null, row.sdk === true), real_tui: "attached", owner: row.principal === "device" ? "user" : "agent", place: row.place ?? null, machine: "local", harness: row.harness,
+    return { address: row.terminal, uid: row.id, drive: "terminal", tier: row.machine ? "C" : childTier(row.harness, "terminal", row.version ?? null, row.sdk === true), real_tui: "attached", owner: row.principal === "device" ? "user" : "agent", place: row.place ?? null, machine: row.machine ?? "local", harness: row.harness,
       ...(row.version && { version: row.version }), agent_session_id: this.options.approvals?.toldSession(row.terminal, row.harness)?.session ?? this.options.approvals?.toldMode(row.terminal)?.session ?? null, parent: row.principal === "device" ? null : row.parent, started_by: row.principal === "device" ? "human" : "agent" };
   }
 
@@ -496,7 +507,8 @@ export class TerminalDriver implements SessionDriver {
       reply = await this.answerOf(row, turn);
     }
     return answer("result", { session: row.terminal, turn_id: `${row.id}.${turn.n}`, stop_reason: turn.end, end_from: term.end_from ?? "terminal", answer_from: reply === null ? null : "reader",
-      turn_end: term.turn_end ?? "weak", fidelity: "derived", final_message: reply === null ? null : untrusted(row.terminal, reply),
+      // on a machine with no Ovis the end is hc's count alone, tied to no entry of the agent's own: the weakest kind
+      turn_end: term.turn_end ?? "weak", fidelity: row.machine ? "guess" : "derived", final_message: reply === null ? null : untrusted(row.terminal, reply),
       error: term.hook === "failed" ? untrusted(row.terminal, "The agent reported that the turn failed.") : null, usage: null, model: null });
   }
 

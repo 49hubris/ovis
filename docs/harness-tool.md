@@ -224,5 +224,11 @@ there; another workspace answers `not_granted`. Its tasks are one line, and its 
 `end_from: "hook"` with `turn_end: "strong"` when Claude's Stop hook and a second fact agree.
 See [the terminal wire](harness-contract.md#capability-flags) for every rule.
 
-Starts elsewhere return `approval_required` and start nothing. Cross-machine approval cards,
-a depth setting in Settings and Windows transport are not implemented here.
+A start on another PC (`agent_open` with `on`: a PC `agent_machines` lists, and a `key`) shows a card on your
+pane that the owner answers each time; nothing starts there before an Allow. Until then the call answers
+`waiting_human`: call it again with the same key for the outcome (`not_granted` when denied, the `session` once
+started). A task for another PC fits the card (4000 characters), and `place` and `wait_s` do not apply there. On a
+PC that runs its own Ovis the child is driven there, with the same calls; on a machine of herdr-core with no Ovis
+only agents whose mode is pinned on the command line start, and their results carry `fidelity: "guess"`: there is
+no transcript or hook there, only hc's reports and the screen. A depth setting in Settings and Windows transport
+are not implemented here.
