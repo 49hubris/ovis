@@ -527,18 +527,26 @@ export function PaneTerminal({
   useLayoutEffect(() => {
     const term = termRef.current;
     const element = term?.element;
-    if (!term || !element || panelTop === null) return;
+    const host = hostRef.current;
+    if (!term || !element || !host || panelTop === null) return;
     const place = (): void => {
       element.style.transform = "";
+      // not while history is read (the cursor is off the view) nor over a folded grid, drawn in rows of its own
+      const rows = viewRows(term);
+      if (rows.viewportY !== rows.baseY || host.querySelector(".terminal-fold") !== null) return;
       const screen = element.querySelector<HTMLElement>(".xterm-screen") ?? element;
       const box = screen.getBoundingClientRect();
-      const cursorBottom = box.top + (viewRows(term).cursorY + 1) * (box.height / term.rows);
-      const shift = Math.ceil(cursorBottom - panelTop);
+      const row = box.height / term.rows;
+      const cursorBottom = box.top + (rows.cursorY + 1) * row;
+      // never past the host's top: the cursor's row stays inside the pane
+      const shift = Math.min(Math.ceil(cursorBottom - panelTop), Math.floor(cursorBottom - row - host.getBoundingClientRect().top));
       if (shift > 0) element.style.transform = `translateY(${-shift}px)`;
     };
     place();
-    const watch = term.onWriteParsed(place);
-    return () => { watch.dispose(); element.style.transform = ""; };
+    const written = term.onWriteParsed(place);
+    const resized = term.onResize(place);
+    host.addEventListener("scroll", place, { passive: true });
+    return () => { written.dispose(); resized.dispose(); host.removeEventListener("scroll", place); element.style.transform = ""; };
   }, [panelTop]);
   const keyboardInstance = useId();
   const keyboardOwner = `${keyboardInstance}:${paneId === null ? "" : paneStorageId(machineId, paneId)}`;
@@ -838,14 +846,16 @@ export function PaneTerminal({
     }
     const owner = paneStorageId(machineId, pane);
     const held = readTerminalDraft(owner);
-    writeTerminalDraft(owner, (held === "" || /\s$/.test(held) ? held + text : `${held} ${text}`).slice(0, TERMINAL_LINE_LIMIT));
+    const next = (held === "" || /\s$/.test(held) ? held + text : `${held} ${text}`).slice(0, TERMINAL_LINE_LIMIT);
+    writeTerminalDraft(owner, next);
     if (inputLineRef.current) lineRef.current?.focus();
     else toggleDirect();
     // the caret after what was put in, once the line shows it (opened just now, it renders first): typing
-    // goes on from there, never before it
+    // goes on from there, never before it. Nothing put in (the line full) moves nothing
+    if (next === held) return;
     requestAnimationFrame(() => {
       const line = stackRef.current?.querySelector<HTMLTextAreaElement>(".terminal-input-text");
-      if (line && document.activeElement === line) line.selectionStart = line.selectionEnd = line.value.length;
+      if (line && document.activeElement === line && line.value === next) line.selectionStart = line.selectionEnd = next.length;
     });
   }, [commitComposing, machineId, t, toggleDirect]);
   const typeText = useCallback((item: KeyBarTextItem) => {

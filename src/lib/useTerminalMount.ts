@@ -345,6 +345,15 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       host.addEventListener("compositionstart", compositionStart);
       host.addEventListener("compositionend", compositionEnd);
       host.addEventListener("input", composedUnderModifier);
+      // whether the key bar's Ctrl or Alt was on as the keyboard typed its last text, read when that text goes
+      // out (a composition or Safari's held syllable may go later, after the modifier changed)
+      let hangulUnderModifier = false;
+      const noteEntry = (event: InputEvent): void => {
+        // only a Korean letter's entry: the space that ends its syllable comes after it, under no modifier
+        if (event.data === null || !HANGUL.test(event.data)) return;
+        hangulUnderModifier = coarseRef.current && (modifiersRef.current.ctrl || modifiersRef.current.alt);
+      };
+      host.addEventListener("beforeinput", noteEntry, true);
       // iOS repeats a held ⌫ only while the field has text and wraps (#862). These run after
       // xterm's own capturing listeners on its textarea, so they refill it once xterm emptied it.
       const textarea = term.textarea;
@@ -1780,14 +1789,6 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         // and a press or key here makes this half the active one before anything is typed
         if (followRef.current) return;
         if (keyboardToggleFocusRef.current && (data === "\x1b[I" || data === "\x1b[O")) return;
-        // A Korean keyboard's letter under the key bar's Ctrl or Alt names no key (a multi-tap layout starts other
-        // letters with the same jamo): nothing is sent for it, the modifier stays, and the person is told how to
-        // send the chord instead
-        if (!automatic && !pasting && coarseRef.current && (modifiersRef.current.ctrl || modifiersRef.current.alt) && HANGUL.test(data)) {
-          const t = tRef.current;
-          setInputError(t("For Ctrl or Alt keys, switch to the English keyboard or use the key bar's ^C."));
-          return;
-        }
         const barKey = barKeyRef.current;
         barKeyRef.current = null;
         // the Stop's mark is for its Escape: text xterm flushes ahead of it (a pending commit) is not the Stop's
@@ -1795,6 +1796,14 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         if (stopKey !== null) stopKeyRef.current = null;
         const physicalChord = typedChord;
         typedChord = null;
+        // A Korean keyboard's letter typed while the key bar's Ctrl or Alt was on names no key (a multi-tap layout
+        // starts other letters with the same jamo): nothing is sent for it, the modifier stays, and the person is told
+        // how to send the chord instead. Not a hardware key's chord, a bar key, nor a letter typed before the modifier
+        if (hangulUnderModifier && !automatic && !pasting && physicalChord === null && barKey === null && HANGUL.test(data)) {
+          const t = tRef.current;
+          setInputError(t("For Ctrl or Alt keys, switch to the English keyboard or use the key bar's ^C."));
+          return;
+        }
         // a modified Enter (Shift+Enter's newline, Ctrl+Enter's "send now") is decided on before its
         // rewrite: its sequence may carry no line break at all
         const modifiedEnter = enterAs !== null && data === "\r";
@@ -2861,6 +2870,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         if (!machineSessions) session.close();
         host.removeEventListener("compositionstart", compositionStart);
         host.removeEventListener("input", composedUnderModifier);
+        host.removeEventListener("beforeinput", noteEntry, true);
         host.removeEventListener("compositionend", compositionEnd);
         if (compositionEndTimer !== null) window.clearTimeout(compositionEndTimer);
         compositionCommitPendingRef.current = false;

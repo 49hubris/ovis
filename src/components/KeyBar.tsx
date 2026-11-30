@@ -5,11 +5,12 @@ import { ClipboardPaste, CornerDownLeft, Delete, Ellipsis, Eraser, History, Keyb
 import "./KeyBar.css";
 
 import type { KeyBarKey, StickyModifiers } from "../lib/keys.ts";
-import { CLEAR_LINE_KEY, keyBarItemId, keyBarItemLabel, keyBarStepItems, type KeyBarItem, type KeyBarKeyItem, type KeyBarPanel, type KeyBarTextItem } from "../lib/keyBar.ts";
+import { CLEAR_LINE_KEY, KEY_BAR_SHOWN_QUERY, keyBarItemId, keyBarItemLabel, keyBarStepItems, type KeyBarItem, type KeyBarKeyItem, type KeyBarPanel, type KeyBarTextItem } from "../lib/keyBar.ts";
 import { createKeyRepeat, isRepeatableKeyBarItem, type KeyRepeat } from "../lib/keyRepeat.ts";
 import { keyboardUp } from "../lib/keyboard.ts";
 import { keyboardControl } from "../lib/keyboardControl.ts";
 import { useT } from "../lib/i18n.ts";
+import { useMediaQuery } from "../lib/useMediaQuery.ts";
 
 export type { KeyBarKey };
 
@@ -292,6 +293,23 @@ export const KEY_SPOKEN_NAMES: ReadonlyArray<{ key: string; label: string }> = [
 
 const PANEL_GAP_PX = 8;
 
+/** The rest of a press that only closed a panel: its release, mouse events and click reach nothing. */
+function swallowRestOfPress(): void {
+  const types = ["pointerup", "pointercancel", "mousedown", "mouseup", "click", "touchend"];
+  const stop = (event: Event): void => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.type === "click" || event.type === "pointercancel") done();
+  };
+  // a press that brings no click (a long press) ends at the next one
+  const done = (): void => {
+    for (const type of types) document.removeEventListener(type, stop, true);
+    document.removeEventListener("pointerdown", done, true);
+  };
+  for (const type of types) document.addEventListener(type, stop, true);
+  document.addEventListener("pointerdown", done, true);
+}
+
 /**
  * A panel the bar's Arrow pad or Quick replies key opens over the bar, beside that key (the arrow pad at the
  * right edge, where it covers the least of a menu or prompt read from the left). It sits in
@@ -342,6 +360,13 @@ function KeyPanel({ bar, anchorKey, label, className, dock, onTop, onClose, chil
     const onPointerDown = (event: globalThis.PointerEvent): void => {
       const target = event.target;
       if (target instanceof Node && (ref.current?.contains(target) || anchor()?.contains(target))) return;
+      // a press on the grid only closes the panel: the grid moves back down as it closes (PaneTerminal), so the
+      // press, its release and its click would land on another row than the one under the finger
+      if (target instanceof Element && target.closest(".xterm, .terminal-fold") !== null) {
+        event.preventDefault();
+        event.stopPropagation();
+        swallowRestOfPress();
+      }
       onClose();
     };
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -395,7 +420,9 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
     window.addEventListener("resize", place);
     return () => { observer.disconnect(); window.removeEventListener("resize", place); };
   }, []);
-  const panelShown = panel !== null && !disabled && active && items.some((item) => item.type === "panel" && item.panel === panel);
+  // a bar a wide window hides (KeyBar.css) shows no panel either
+  const barShown = useMediaQuery(KEY_BAR_SHOWN_QUERY);
+  const panelShown = panel !== null && barShown && !disabled && active && items.some((item) => item.type === "panel" && item.panel === panel);
   useEffect(() => {
     if (panel !== null && !panelShown) setPanel(null);
   }, [panel, panelShown]);
