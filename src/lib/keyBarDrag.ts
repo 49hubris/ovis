@@ -118,6 +118,16 @@ export function watchKeyDrag(root: HTMLElement, handlers: KeyDragHandlers): () =
       ...(row === null ? {} : { swipe: { row, left: row.scrollLeft, swiping: false } }) };
   };
   const onPointerMove = (event: PointerEvent): void => {
+    // with another button still down, the primary button's release comes as a move without it: the press ends there,
+    // and a key that was up is dropped there, not where that other button is let go
+    if ((event.buttons & 1) === 0) {
+      if (byPointer(press?.contact, event.pointerId)) clearPress();
+      if (byPointer(lift?.contact, event.pointerId)) {
+        swallowNextClick();
+        drop(event.clientX, event.clientY);
+      }
+      return;
+    }
     if (byPointer(press?.contact, event.pointerId)) {
       const dx = event.clientX - press!.x;
       const dy = event.clientY - press!.y;

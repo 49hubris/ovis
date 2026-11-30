@@ -269,6 +269,17 @@ describe("settings across tabs", () => {
     expect(writes).toBe(0);
   });
 
+  it("writes what a function patch sets over a newer value in storage this tab has not heard of", async () => {
+    writeRecord(SETTINGS_STORAGE_KEY, JSON.stringify({}));
+    await open();
+    writeRecord(KEY_BAR_CUSTOM_STYLE_STORAGE_KEY, JSON.stringify("lean"));
+
+    await act(async () => { update(() => ({ keyBarCustomStyle: "full" })); });
+
+    expect(readRecord(KEY_BAR_CUSTOM_STYLE_STORAGE_KEY)).toBe(JSON.stringify("full"));
+    expect(settings.keyBarCustomStyle).toBe("full");
+  });
+
   it("ignores storage events for unrelated keys", async () => {
     await open();
     writeRecord(SETTINGS_STORAGE_KEY, JSON.stringify({ shortcutOverrides: { palette: "ctrl+k" } }));

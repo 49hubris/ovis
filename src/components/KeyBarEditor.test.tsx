@@ -92,6 +92,37 @@ describe("the key bar editor", () => {
     expect(styleChip("full").getAttribute("aria-pressed")).toBe("true");
   });
 
+  it("gives the Custom bar set aside its style back when the edit that took it is undone, or its key taken off again", async () => {
+    await open({ saved: { keyBarCustomItems: [ESC], keyBarCustomStyle: "lean" } });
+    await press(chip("F5"));
+    expect(loadSettings().keyBarCustomStyle).toBe("full");
+    await press(tool("Undo"));
+    expect(saved()).toEqual(DEFAULT_KEY_BAR_ITEMS);
+    expect(loadSettings().keyBarCustomStyle).toBe("lean");
+    await press(chip("F5"));
+    expect(loadSettings().keyBarCustomStyle).toBe("full");
+    await press(chip("F5"));
+    expect(saved()).toEqual(DEFAULT_KEY_BAR_ITEMS);
+    expect(loadSettings().keyBarCustomStyle).toBe("lean");
+    expect(loadSettings().keyBarCustomItems).toEqual([ESC]);
+  });
+
+  it("keeps the new Custom bar's style when Restore defaults sets that bar aside in the older one's place", async () => {
+    await open({ saved: { keyBarCustomItems: [ESC], keyBarCustomStyle: "lean" } });
+    await press(chip("F5"));
+    await press(tool("Restore defaults"));
+    expect(loadSettings().keyBarCustomItems).toEqual([...DEFAULT_KEY_BAR_ITEMS, F5]);
+    expect(loadSettings().keyBarCustomStyle).toBe("full");
+  });
+
+  it("saves the style of the layout a bar was edited out of over a style another tab chose, before this tab has heard of it", async () => {
+    await open();
+    await otherTab({ keyBarCustomStyle: "lean" }, null);
+    await press(chip("F5"));
+    expect(loadSettings().keyBarCustomStyle).toBe("full");
+    expect(floats()).toBe(false);
+  });
+
   it("draws a Custom bar in the style its two chips choose, and saves the choice", async () => {
     await open({ saved: { keyBarItems: [ESC, F5] } });
     expect(floats()).toBe(false);

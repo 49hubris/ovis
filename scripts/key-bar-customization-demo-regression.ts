@@ -390,13 +390,16 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-demo-", afterTransport: `\n  
     await styled.locator('.key-bar-editor-style[data-style="lean"]').tap();
     await styled.locator(".key-bar-editor-phone .key-bar.is-floating").waitFor();
     await closeSettings(page, styled);
-    assert.equal(await page.locator(".key-bar").evaluateAll((bars) => bars.map((bar) => bar.className).join(" | ")), "key-bar is-floating", "the terminal draws a Custom bar in Lean's style as the rounded floating row");
-    assert.deepEqual([...await keysOf(page)].sort(), [...MIGRATED_KEYS].sort(), "the style changes how the bar is drawn, and none of its keys");
+    const terminalBars = (): Promise<boolean[]> => page.locator(".key-bar").evaluateAll((bars) => bars.map((bar) => bar.classList.contains("is-floating")));
+    const fixed = (key: string): boolean => key === "direct" || key === "paste" || key === "keyboard";
+    assert.deepEqual(await terminalBars(), [true], "the terminal draws a Custom bar in Lean's style as the rounded floating row");
+    assert.deepEqual((await keysOf(page)).filter((key) => !fixed(key)), MIGRATED_ITEMS, "the style changes how the bar is drawn, and neither its keys nor their order");
+    assert.deepEqual((await keysOf(page)).filter(fixed).sort(), ["direct", "keyboard", "paste"], "a floating Custom bar keeps its Input line switch, Paste and the keyboard control");
     styled = await openSettings(page);
     await styled.locator('.key-bar-editor-style[data-style="full"]').tap();
     await styled.locator(".key-bar-editor-phone .key-bar:not(.is-floating)").waitFor();
     await closeSettings(page, styled);
-    assert.equal(await page.locator(".key-bar").evaluateAll((bars) => bars.map((bar) => bar.className).join(" | ")), "key-bar", "Basic's style puts the bar back across the screen");
+    assert.deepEqual(await terminalBars(), [false], "Basic's style puts the bar back across the screen");
     assert.deepEqual(await keysOf(page), MIGRATED_KEYS);
     console.log("PASS a Custom bar floats as Lean's does when its style says so, in the editor and in the terminal, and goes back with Basic's");
 

@@ -1113,8 +1113,12 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     };
     const latest = (): Settings => !readable() ? current
       : sanitizeSettings({ ...loadSettings(), ...Object.fromEntries(Object.entries(current).filter(([key, value]) => differs(key, value, stored.current))) });
-    const next = sanitizeSettings({ ...current, ...(typeof patch === "function" ? patch(latest()) : patch) });
-    const changed = Object.fromEntries(Object.entries(next).filter(([key, value]) => differs(key, value, current) || differs(key, value, stored.current)));
+    const fresh = typeof patch === "function" ? latest() : null;
+    const asked = typeof patch === "function" ? patch(fresh ?? current) : patch;
+    const next = sanitizeSettings({ ...current, ...asked });
+    // What a function answers is about the snapshot it was given: a field it sets is written over a newer value in
+    // storage that this tab has not heard of, even when this tab already holds that very value.
+    const changed = Object.fromEntries(Object.entries(next).filter(([key, value]) => differs(key, value, current) || differs(key, value, stored.current) || (fresh !== null && key in asked && differs(key, value, fresh))));
     if (saveSettings(sanitizeSettings({ ...loadSettings(), ...changed }))) stored.current = next;
     advance(next);
   }, [advance]);
