@@ -160,8 +160,19 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-input-paths-", afterTransport
     }, undefined, { timeout: 5_000 });
     const right = await page.evaluate(() => innerWidth - document.querySelector(".key-panel-arrows")!.getBoundingClientRect().right);
     assert.ok(right >= 0 && right <= 9, `the pad sits at the right edge (${right}px from it)`);
-    await page.locator('.key-bar .key[data-key="panel:arrows"]').tap();
+    // a tap on the grid only closes the pad: none of its touch reaches the terminal (a held touch would start a
+    // selection there), and nothing is sent
+    await page.evaluate(() => {
+      const grid = document.querySelector(".pane-terminal .xterm")!;
+      (window as unknown as { gridTouches: string[] }).gridTouches = [];
+      for (const type of ["touchstart", "touchend", "click"]) grid.addEventListener(type, () => (window as unknown as { gridTouches: string[] }).gridTouches.push(type));
+    });
+    const gridBox = (await page.locator(".pane-terminal .xterm").boundingBox())!;
+    await page.touchscreen.tap(gridBox.x + gridBox.width / 4, gridBox.y + 20);
     await page.locator(".key-panel-arrows").waitFor({ state: "detached" });
+    await settled(page);
+    assert.deepEqual(await page.evaluate(() => (window as unknown as { gridTouches: string[] }).gridTouches), [], "the closing tap reaches the terminal with nothing");
+    assert.deepEqual(await sent(page), [], "and sends nothing");
     assert.equal(await page.evaluate(() => document.querySelector<HTMLElement>(".pane-terminal .xterm")?.style.transform ?? ""), "", "the grid goes back once the pad closes");
     assert.deepEqual(errors, []);
     console.log("PASS the arrow pad sits at the right edge and the cursor's row stays above it");

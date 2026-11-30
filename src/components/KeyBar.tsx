@@ -293,13 +293,17 @@ export const KEY_SPOKEN_NAMES: ReadonlyArray<{ key: string; label: string }> = [
 
 const PANEL_GAP_PX = 8;
 
-/** The rest of a press that only closed a panel: its release, mouse events and click reach nothing. */
+/**
+ * The rest of a press that only closed a panel: its touch, release, mouse events and click reach nothing, so the
+ * terminal under it neither starts a touch (a held one would begin a selection) nor gets a click.
+ */
 function swallowRestOfPress(): void {
-  const types = ["pointerup", "pointercancel", "mousedown", "mouseup", "click", "touchend"];
+  const types = ["touchstart", "pointerup", "pointercancel", "mousedown", "mouseup", "click", "touchend"];
   const stop = (event: Event): void => {
-    event.preventDefault();
+    // a document's touchstart listener is passive: it can only be stopped; a cancelled touchend brings no click
+    if (event.type !== "touchstart") event.preventDefault();
     event.stopPropagation();
-    if (event.type === "click" || event.type === "pointercancel") done();
+    if (event.type === "click" || event.type === "pointercancel" || event.type === "touchend") done();
   };
   // a press that brings no click (a long press) ends at the next one
   const done = (): void => {

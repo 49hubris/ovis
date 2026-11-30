@@ -350,7 +350,12 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       let hangulUnderModifier = false;
       const noteEntry = (event: InputEvent): void => {
         // only a Korean letter's entry: the space that ends its syllable comes after it, under no modifier
-        if (event.data === null || !HANGUL.test(event.data)) return;
+        // an edit with no text (a delete, iOS's replacement) ends it
+        if (event.data === null) {
+          hangulUnderModifier = false;
+          return;
+        }
+        if (!HANGUL.test(event.data)) return;
         hangulUnderModifier = coarseRef.current && (modifiersRef.current.ctrl || modifiersRef.current.alt);
       };
       host.addEventListener("beforeinput", noteEntry, true);
