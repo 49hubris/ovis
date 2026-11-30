@@ -547,7 +547,8 @@ export function PaneTerminal({
     const resized = term.onResize(place);
     host.addEventListener("scroll", place, { passive: true });
     return () => { written.dispose(); resized.dispose(); host.removeEventListener("scroll", place); element.style.transform = ""; };
-  }, [panelTop]);
+    // a terminal another pane brings while a panel is open is lifted, and the one it replaced let go
+  }, [panelTop, paneId]);
   const keyboardInstance = useId();
   const keyboardOwner = `${keyboardInstance}:${paneId === null ? "" : paneStorageId(machineId, paneId)}`;
   const keyboardOwnerRef = useRef(keyboardOwner);
