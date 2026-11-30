@@ -41,6 +41,13 @@ describe("dropping a key on the bar", () => {
     expect(editKeyBar(bar([ESC, TAB, CTRL]), { type: "place", item: CTRL, slot: 0 }).keyBarItems).toEqual([CTRL, ESC, TAB]);
   });
 
+  it("leaves My keys as they are when a key of the bar only changes place, full or not", () => {
+    const kept: KeyBarItem[] = Array.from({ length: KEY_BAR_OWN_MAX }, (_, index) => ({ type: "text", text: `line ${index}`, enter: false }));
+    const moved = editKeyBar(bar([ESC, STATUS], kept), { type: "place", item: STATUS, slot: 0 });
+    expect(moved.keyBarItems).toEqual([STATUS, ESC]);
+    expect(moved.keyBarOwnKeys).toBe(kept);
+  });
+
   it("adds nothing to a full bar, and still moves a key it has", () => {
     const full: KeyBarItem[] = Array.from({ length: KEY_BAR_ITEMS_MAX }, (_, index) => ({ type: "text", text: `line ${index}`, enter: false }));
     const state = bar(full);

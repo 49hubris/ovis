@@ -3,7 +3,7 @@ import { act } from "react";
 
 import { DEFAULT_KEY_BAR_ITEMS, KEY_BAR_ITEMS_MAX, type KeyBarItem } from "../lib/keyBar.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
-import { KEY_BAR_STORAGE_KEY, loadSettings, sanitizeSettings, saveSettings, SettingsProvider } from "../lib/settings.ts";
+import { KEY_BAR_OWN_STORAGE_KEY, KEY_BAR_STORAGE_KEY, loadSettings, sanitizeSettings, saveSettings, SettingsProvider } from "../lib/settings.ts";
 import { KeyBarEditor } from "./KeyBarEditor.tsx";
 
 const ESC: KeyBarItem = { type: "key", key: "Escape" };
@@ -47,6 +47,13 @@ describe("the key bar editor", () => {
   });
   const status = () => page.one(".key-bar-editor-status").textContent;
   const saved = () => loadSettings().keyBarItems;
+  /** another tab saves `patch`; with `heard`, this tab gets the storage event of `key` */
+  const otherTab = async (patch: Record<string, unknown>, heard: string | null) => {
+    saveSettings(sanitizeSettings({ ...loadSettings(), ...patch }));
+    if (heard !== null) await act(async () => {
+      window.dispatchEvent(new page.window.StorageEvent("storage", { key: heard, storageArea: page.window.localStorage }) as unknown as Event);
+    });
+  };
 
   it("puts a tapped palette key at the end of the bar and saves it", async () => {
     await open();
@@ -115,9 +122,11 @@ describe("the key bar editor", () => {
     await type(barKey("Tab"), "ArrowRight", true);
     expect(saved().slice(0, 3)).toEqual([DEFAULT_KEY_BAR_ITEMS[0]!, DEFAULT_KEY_BAR_ITEMS[2]!, DEFAULT_KEY_BAR_ITEMS[1]!]);
     expect(document.activeElement).toBe(barKey("Tab"));
+    expect(status()).toBe(`Tab · 3/${DEFAULT_KEY_BAR_ITEMS.length}`);
     await type(barKey("Tab"), "Delete");
     expect(saved()).toEqual(DEFAULT_KEY_BAR_ITEMS.filter((_, index) => index !== 1));
     expect(document.activeElement).toBe(barKey("Control"));
+    expect(status()).toBe(`Ctrl · 3/${DEFAULT_KEY_BAR_ITEMS.length - 1}`);
   });
 
   it("leaves the focus where the next action puts it after a move that could not be made", async () => {
@@ -144,13 +153,34 @@ describe("the key bar editor", () => {
   it("takes up another tab's change of the bar, and undoes nothing over it", async () => {
     await open();
     await press(chip("F5"));
-    // another tab saves a bar of its own, and this one hears of it
-    saveSettings(sanitizeSettings({ ...loadSettings(), keyBarItems: [ESC] }));
-    await act(async () => {
-      window.dispatchEvent(new page.window.StorageEvent("storage", { key: KEY_BAR_STORAGE_KEY, storageArea: page.window.localStorage }) as unknown as Event);
-    });
+    await otherTab({ keyBarItems: [ESC] }, KEY_BAR_STORAGE_KEY);
     expect([...page.container.querySelectorAll<HTMLElement>(".key-bar-editor-phone .key-bar-row > .key")].map((key) => key.dataset["key"])).toEqual(["direct", "paste", "Escape"]);
     expect(tool("Undo").getAttribute("aria-disabled")).toBe("true");
+    await press(tool("Undo"));
+    expect(saved()).toEqual([ESC]);
+  });
+
+  it("keeps nothing to undo once another tab has changed the bar, even when the bar reads the same again", async () => {
+    await open();
+    await press(chip("F5"));
+    await otherTab({ keyBarItems: [...DEFAULT_KEY_BAR_ITEMS, F5, STATUS] }, KEY_BAR_STORAGE_KEY);
+    await otherTab({ keyBarItems: [...DEFAULT_KEY_BAR_ITEMS, F5] }, KEY_BAR_STORAGE_KEY);
+    expect(tool("Undo").getAttribute("aria-disabled")).toBe("true");
+    await press(tool("Undo"));
+    expect(saved()).toEqual([...DEFAULT_KEY_BAR_ITEMS, F5]);
+  });
+
+  it("makes an edit on the bar another tab saved, before this tab has heard of it", async () => {
+    await open();
+    await otherTab({ keyBarItems: [ESC] }, null);
+    await press(chip("F5"));
+    expect(saved()).toEqual([ESC, F5]);
+  });
+
+  it("undoes nothing over a bar another tab saved, before this tab has heard of it", async () => {
+    await open();
+    await press(chip("F5"));
+    await otherTab({ keyBarItems: [ESC] }, null);
     await press(tool("Undo"));
     expect(saved()).toEqual([ESC]);
   });
@@ -170,6 +200,18 @@ describe("the key bar editor", () => {
     await press(page.one(".key-bar-editor-forget"));
     expect(loadSettings().keyBarOwnKeys).toEqual([]);
     expect(page.container.querySelectorAll(".key-bar-editor-own")).toHaveLength(0);
+  });
+
+  it("keeps what was typed in New key when another tab fills My keys, and adds nothing until one is deleted", async () => {
+    const full: KeyBarItem[] = Array.from({ length: KEY_BAR_ITEMS_MAX }, (_, index) => ({ type: "text", text: `line ${index}`, enter: false }));
+    await open();
+    await press(page.one(".key-bar-editor-new"));
+    await page.type(page.container.querySelector<HTMLInputElement>(".key-bar-new-key input")!, "git status");
+    await otherTab({ keyBarOwnKeys: full }, KEY_BAR_OWN_STORAGE_KEY);
+    expect(page.container.querySelector<HTMLInputElement>(".key-bar-new-key input")!.value).toBe("git status");
+    await press(page.one('.key-bar-new-key button[type="submit"]'));
+    expect(status()).toBe("My keys is full. Delete a key to make a new one.");
+    expect(saved()).toEqual(DEFAULT_KEY_BAR_ITEMS);
   });
 
   it("makes no new key once My keys is full, and says so", async () => {
