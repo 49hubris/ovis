@@ -187,6 +187,9 @@ export interface TerminalMountDeps {
   wheelStateRef: RefObject<{ speed: number; omoQuestion: boolean; }>;
 }
 
+/** Hangul jamo and syllables, as a Korean keyboard types them */
+const HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/u;
+
 export function useTerminalMount(deps: TerminalMountDeps): void {
   const roster = useContext(MachineRosterContext);
   const { setTerminalHistory, typeAheadRef, activeRef, agentRef, barKeyRef, baseFontRef, pinchingRef, cachedRef, watchedRef, cachedReleaseRef, cancelLeaveRef, cancelTouchRef, chatMountedRef, chatOutputRef, chatViewRef, clearModifiers, clipboardTimerRef, coarseRef, commitPendingText, composingRef, compositionCommitPendingRef, consumeModifiers, deferAttachRef, draftHeldForRef, draftPaneRef, endedRef, findOpenRef, fitRef, fittedRef, fixedGridRef, followCursorRef, followRef, frameGateRef, heldRef, hostRef, hyperlinksRef, keyboardHoldsRef, keyboardToggleFocusRef, leaveRef, lineScroll, machineId, machineSessions, mirroredRef, mirrorWrapRef, modifiersRef, modifyOtherKeysRef, noteClipboard, observeRef, onChatSuggestion, onInputRowFrameRef, onRoleAckRef, onServerMessageRef, openFileRef, openWebRef, reuseExternalLinkTabRef, osc52AllowedRef, codexDragRef, outputTargetRef, colors, paneRef, pendingEpochRef, pendingScopeRef, pendingSubmissionsRef, pinchBadgeRef, pinchStatusRef, presentationRef, presentedRef, reassertIfStaleRef, reattachRef, redrawGreeting, releaseAwayRef, idleReleaseRef, setIdleView, releaseRef, releasedRef, retireOutputRef, secretRef, sessionRef, setChatInvalidation, setChatRefresh, setChatSent, setComposing, setConnected, setConnectedBefore, setConversationPushes, setDraft, setEnded, setHeld, setInputError, setInputReady, setObserving, setOutputError, setOutputReady, setParsedTarget, setReleased, setSecret, setSelectionQuote, setTerminal, setUnsupported, setViewHeld, setWatching, sharedGridRef, shortcutSettings, shownRef, coveredRef, sizesPty, socketRef, stackRef, stalledRef, stopKeyRef, submitRetention, t, tRef, termRef, terminalFontSize, updateSettings, uploadFileRef, attachFilesRef, watchingRef, wheelStateRef } = deps;
@@ -342,6 +345,15 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       host.addEventListener("compositionstart", compositionStart);
       host.addEventListener("compositionend", compositionEnd);
       host.addEventListener("input", composedUnderModifier);
+      // whether the key bar's Ctrl or Alt was on as the keyboard typed its last text, read when that text goes
+      // out (a composition or Safari's held syllable may go later, after the modifier changed)
+      let hangulUnderModifier = false;
+      const noteEntry = (event: InputEvent): void => {
+        // only a Korean letter's entry: the space that ends its syllable comes after it, under no modifier
+        if (event.data === null || !HANGUL.test(event.data)) return;
+        hangulUnderModifier = coarseRef.current && (modifiersRef.current.ctrl || modifiersRef.current.alt);
+      };
+      host.addEventListener("beforeinput", noteEntry, true);
       // iOS repeats a held ⌫ only while the field has text and wraps (#862). These run after
       // xterm's own capturing listeners on its textarea, so they refill it once xterm emptied it.
       const textarea = term.textarea;
@@ -1784,6 +1796,14 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         if (stopKey !== null) stopKeyRef.current = null;
         const physicalChord = typedChord;
         typedChord = null;
+        // A Korean keyboard's letter typed while the key bar's Ctrl or Alt was on names no key (a multi-tap layout
+        // starts other letters with the same jamo): nothing is sent for it, the modifier stays, and the person is told
+        // how to send the chord instead. Not a hardware key's chord, a bar key, nor a letter typed before the modifier
+        if (hangulUnderModifier && !automatic && !pasting && physicalChord === null && barKey === null && HANGUL.test(data)) {
+          const t = tRef.current;
+          setInputError(t("For Ctrl or Alt keys, switch to the English keyboard or use the key bar's ^C."));
+          return;
+        }
         // a modified Enter (Shift+Enter's newline, Ctrl+Enter's "send now") is decided on before its
         // rewrite: its sequence may carry no line break at all
         const modifiedEnter = enterAs !== null && data === "\r";
@@ -2850,6 +2870,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         if (!machineSessions) session.close();
         host.removeEventListener("compositionstart", compositionStart);
         host.removeEventListener("input", composedUnderModifier);
+        host.removeEventListener("beforeinput", noteEntry, true);
         host.removeEventListener("compositionend", compositionEnd);
         if (compositionEndTimer !== null) window.clearTimeout(compositionEndTimer);
         compositionCommitPendingRef.current = false;

@@ -33,21 +33,22 @@ const settled = (page: Page): Promise<void> => page.evaluate(() => new Promise<v
 const plain = (items: readonly KeyBarItem[]): KeyBarItem[] => items.filter((item) => (item.type === "key" && item.label === undefined && item.modifiers === undefined) || item.type === "modifier");
 const latch = (page: Page): Promise<string | null> => page.locator('.key-bar .key[data-key="Control"]').getAttribute("data-latch");
 
-async function openPane(context: BrowserContext, baseUrl: string, items: readonly KeyBarItem[]): Promise<{ page: Page; cdp: CDPSession; errors: string[] }> {
-  await context.addInitScript(({ pane, items, main }) => {
+async function openPane(context: BrowserContext, baseUrl: string, items: readonly KeyBarItem[], mode = "direct", history: string[] = []): Promise<{ page: Page; cdp: CDPSession; errors: string[] }> {
+  await context.addInitScript(({ pane, items, main, mode, history }) => {
     if (sessionStorage.getItem("seeded") !== null) return;
     sessionStorage.setItem("seeded", "1");
-    localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", terminalInputMode: "direct", keyBarItems: main }));
+    localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", terminalInputMode: mode, keyBarItems: main }));
+    if (history.length > 0) localStorage.setItem("ovis:sent-history", JSON.stringify([{ machine: "local", lines: history }]));
     localStorage.setItem("ovis:key-bar", JSON.stringify({ items, custom: null, history: true }));
     localStorage.setItem(`ovis:view:${pane}`, "terminal");
-  }, { pane: panes.shell, items, main: plain(items) });
+  }, { pane: panes.shell, items, main: plain(items), mode, history });
   const page = await context.newPage();
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(`${baseUrl}?pane=${encodeURIComponent(panes.shell)}`);
   await page.locator(".conn-live").waitFor({ state: "attached" });
   await page.waitForFunction(() => document.querySelector<HTMLButtonElement>('.key-bar .key[data-key="Escape"]')?.disabled === false, undefined, { timeout: 5_000 });
-  await page.locator(".xterm-helper-textarea").focus();
+  if (mode === "direct") await page.locator(".xterm-helper-textarea").focus();
   return { page, cdp: await context.newCDPSession(page), errors };
 }
 
@@ -128,5 +129,61 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-input-paths-", afterTransport
     console.log("PASS a key pressed mid-syllable sends the syllable first, once, then the key");
   } finally {
     await syllable.close();
+  }
+  // 4. A Korean keyboard's letter under the bar's Ctrl names no key: nothing goes, Ctrl stays, a note says how to send it
+  const korean = await newContext(phone);
+  try {
+    const { page, cdp, errors } = await openPane(korean, baseUrl, KEY_BAR_LEAN_ITEMS);
+    await press(page, "Control");
+    await cdp.send("Input.imeSetComposition", { text: "ㅊ", selectionStart: 1, selectionEnd: 1 });
+    await cdp.send("Input.insertText", { text: "ㅊ" });
+    await page.getByText("For Ctrl or Alt keys, switch to the English keyboard or use the key bar's ^C.").waitFor({ timeout: 5_000 });
+    await settled(page);
+    assert.deepEqual(await sent(page), [], "a jamo under Ctrl sends nothing");
+    assert.equal(await latch(page), "once", "and Ctrl stays on");
+    assert.deepEqual(errors, []);
+    console.log("PASS a Korean letter under Ctrl sends nothing, keeps Ctrl and says how to send the chord");
+  } finally {
+    await korean.close();
+  }
+
+  // 5. The arrow pad sits at the right edge, and the grid moves up under it so the cursor's row stays in sight
+  const pad = await newContext(phone);
+  try {
+    const { page, errors } = await openPane(pad, baseUrl, KEY_BAR_LEAN_ITEMS);
+    await page.locator('.key-bar .key[data-key="panel:arrows"]').tap();
+    await page.waitForFunction(() => document.querySelector<HTMLElement>(".key-panel-arrows")?.style.visibility === "", undefined, { timeout: 5_000 });
+    await page.waitForFunction(() => {
+      const panel = document.querySelector(".key-panel-arrows")?.getBoundingClientRect();
+      const cursor = document.querySelector(".pane-terminal:not([hidden]) .ghostty-cursor")?.getBoundingClientRect();
+      return panel !== undefined && cursor !== undefined && cursor.height > 0 && cursor.bottom <= panel.top;
+    }, undefined, { timeout: 5_000 });
+    const right = await page.evaluate(() => innerWidth - document.querySelector(".key-panel-arrows")!.getBoundingClientRect().right);
+    assert.ok(right >= 0 && right <= 9, `the pad sits at the right edge (${right}px from it)`);
+    await page.locator('.key-bar .key[data-key="panel:arrows"]').tap();
+    await page.locator(".key-panel-arrows").waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => document.querySelector<HTMLElement>(".pane-terminal .xterm")?.style.transform ?? ""), "", "the grid goes back once the pad closes");
+    assert.deepEqual(errors, []);
+    console.log("PASS the arrow pad sits at the right edge and the cursor's row stays above it");
+  } finally {
+    await pad.close();
+  }
+
+  // 6. A line picked from History goes into the input line with the caret after it, so typing goes on from there
+  const recall = await newContext(phone);
+  try {
+    const { page, errors } = await openPane(recall, baseUrl, KEY_BAR_LEAN_ITEMS, "line", ["git status"]);
+    const field = page.locator(".terminal-input-text");
+    await field.tap();
+    await page.locator('.key-bar .key[data-key="panel:history"]').tap();
+    await page.locator('.key-panel-history .key[data-key="history:0"]').tap();
+    await page.waitForFunction(() => {
+      const line = document.querySelector<HTMLTextAreaElement>(".terminal-input-text");
+      return line?.value === "git status" && document.activeElement === line && line.selectionStart === line.value.length;
+    }, undefined, { timeout: 5_000 });
+    assert.deepEqual(errors, []);
+    console.log("PASS a line picked from History keeps the focus in the input line, the caret after it");
+  } finally {
+    await recall.close();
   }
 });

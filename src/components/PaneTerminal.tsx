@@ -24,7 +24,7 @@ import { usePaneCommands } from "../lib/usePaneCommands.ts";
 import { paneCommandsNow } from "../lib/paneCommandCache.ts";
 import { autoReturnArmed, paneLensFlags, screenReturnArmed, type PeekRequest, type TerminalPeek } from "../lib/terminalPeek.ts";
 import { FrameGate, inputRowState, readScreen, readScreenLines, readsInputRow, type InputRowState } from "../lib/inputRow.ts";
-import { frameRows } from "../lib/terminalScreen.ts";
+import { frameRows, viewRows } from "../lib/terminalScreen.ts";
 import { outcomeCommand } from "../lib/outcomeChip.ts";
 import { composerLift, greetingMemory, greetingFits, greetingFolder, roomOverComposer, showsGreeting } from "../lib/greeting.ts";
 import { answerHint } from "../lib/promptAnswer.ts";
@@ -520,6 +520,34 @@ export function PaneTerminal({
     // the blur's compositionend marks a commit on its way (useTerminalMount): it was sent just now
     compositionCommitPendingRef.current = false;
   }, [commitPendingText, setComposing]);
+  // A key-bar panel (the arrow pad, Quick replies, History) floats over the grid's last rows: while one is open the
+  // grid moves up under it, drawn there without a resize, so the cursor's row (an agent's prompt, a menu's
+  // pick) stays in sight above the panel
+  const [panelTop, setPanelTop] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const term = termRef.current;
+    const element = term?.element;
+    const host = hostRef.current;
+    if (!term || !element || !host || panelTop === null) return;
+    const place = (): void => {
+      element.style.transform = "";
+      // not while history is read (the cursor is off the view) nor over a folded grid, drawn in rows of its own
+      const rows = viewRows(term);
+      if (rows.viewportY !== rows.baseY || host.querySelector(".terminal-fold") !== null) return;
+      const screen = element.querySelector<HTMLElement>(".xterm-screen") ?? element;
+      const box = screen.getBoundingClientRect();
+      const row = box.height / term.rows;
+      const cursorBottom = box.top + (rows.cursorY + 1) * row;
+      // never past the host's top: the cursor's row stays inside the pane
+      const shift = Math.min(Math.ceil(cursorBottom - panelTop), Math.floor(cursorBottom - row - host.getBoundingClientRect().top));
+      if (shift > 0) element.style.transform = `translateY(${-shift}px)`;
+    };
+    place();
+    const written = term.onWriteParsed(place);
+    const resized = term.onResize(place);
+    host.addEventListener("scroll", place, { passive: true });
+    return () => { written.dispose(); resized.dispose(); host.removeEventListener("scroll", place); element.style.transform = ""; };
+  }, [panelTop]);
   const keyboardInstance = useId();
   const keyboardOwner = `${keyboardInstance}:${paneId === null ? "" : paneStorageId(machineId, paneId)}`;
   const keyboardOwnerRef = useRef(keyboardOwner);
@@ -818,9 +846,17 @@ export function PaneTerminal({
     }
     const owner = paneStorageId(machineId, pane);
     const held = readTerminalDraft(owner);
-    writeTerminalDraft(owner, (held === "" || /\s$/.test(held) ? held + text : `${held} ${text}`).slice(0, TERMINAL_LINE_LIMIT));
+    const next = (held === "" || /\s$/.test(held) ? held + text : `${held} ${text}`).slice(0, TERMINAL_LINE_LIMIT);
+    writeTerminalDraft(owner, next);
     if (inputLineRef.current) lineRef.current?.focus();
     else toggleDirect();
+    // the caret after what was put in, once the line shows it (opened just now, it renders first): typing
+    // goes on from there, never before it. Nothing put in (the line full) moves nothing
+    if (next === held) return;
+    requestAnimationFrame(() => {
+      const line = stackRef.current?.querySelector<HTMLTextAreaElement>(".terminal-input-text");
+      if (line && document.activeElement === line && line.value === next) line.selectionStart = line.selectionEnd = next.length;
+    });
   }, [commitComposing, machineId, t, toggleDirect]);
   const typeText = useCallback((item: KeyBarTextItem) => {
     // a word still composed goes out first, as before any key-bar key
@@ -1503,7 +1539,7 @@ export function PaneTerminal({
           onToggleKeyboard: toggleKeyboard, keyboardOwner, keyboardDisabled: !connected || !inputReady || held || ended || viewOnly, keyboardRefused: composing || lineComposing || linePasting } : {})}
         {...(coarse && directTyping && settings.terminalAttachButton ? { onAttach: attachTarget } : {})}
         replies={quickReplyButtons(settings)} onReply={sendReply} history={sentLines} onRecall={putInLine} onClearHistory={() => clearSentHistory(machineId)} onText={typeText}
-        haptics={coarse && settings.keyBarHaptics} floating={floatingBar} lineSwitch={lineSwitch} active={active}
+        haptics={coarse && settings.keyBarHaptics} floating={floatingBar} lineSwitch={lineSwitch} active={active} onPanelTop={setPanelTop}
         mic={coarse && directTyping && !viewOnly && !secretActive ? <KeyBarMic owner={paneStorageId(machineId, paneId)} active={active} connected={connected && !held && inputReady} onInsert={insertTerminalText} onHold={holdDictation} onNote={setInputError} /> : undefined} />}
       {presented && paneId !== null && !secretField && !observing && chatView && coarse && settings.chatKeyRow && keyboardShown && <KeyBar
         disabled={!connected || !inputReady || held || ended || viewOnly} onKey={pressKey} holdScope={`${paneStorageId(machineId, paneId)}:chat`}
