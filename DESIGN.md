@@ -6034,7 +6034,9 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   writes) until its delete button removes it, from the bar and from a custom bar set aside too.
   My keys hold 64; past that New key makes none and says so, and a key of the person's own that
   they have no room to keep stays on the bar (Remove and Restore defaults say why) rather than
-  push an older one out. A key made while the bar is full is kept in My keys.
+  push an older one out. Restore defaults keeps the keys of the custom bar it replaces as well,
+  so none is left held nowhere. A key made while the bar is full is kept in My keys. The status
+  line speaks of the bar as storage holds it, and stops once a change from elsewhere made room.
 - Settings → Terminal → **Key bar layout** offers three cards, each with its keys drawn as tiny
   caps: **Lean**, **All keys** (the default row
   above, still the default) and **Custom** (whatever the editor holds; any edit there makes the bar

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
 import { DEFAULT_KEY_BAR_ITEMS, KEY_BAR_ITEMS_MAX, KEY_BAR_LEAN_ITEMS, keyBarItemId, sanitizeKeyBarItems, type KeyBarItem } from "./keyBar.ts";
-import { dropSlot, editKeyBar, isOwnKey, KEY_BAR_OWN_MAX, ownKeysFull, KEY_BAR_UNDO_MAX, KEY_PALETTE_BASIC, KEY_PALETTE_FUNCTION, ownKeys, pushUndo, sameKeyBarState, type KeyBarEditState, type KeyBarUndoStep } from "./keyBarEdit.ts";
+import { dropSlot, editKeyBar, isOwnKey, KEY_BAR_OWN_MAX, keyBarEditRefusal, KEY_BAR_UNDO_MAX, KEY_PALETTE_BASIC, KEY_PALETTE_FUNCTION, ownKeys, pushUndo, sameKeyBarState, type KeyBarEditState, type KeyBarUndoStep } from "./keyBarEdit.ts";
 
 const ESC: KeyBarItem = { type: "key", key: "Escape" };
 const TAB: KeyBarItem = { type: "key", key: "Tab" };
@@ -49,6 +49,16 @@ describe("dropping a key on the bar", () => {
     // one of the palette's keys is kept nowhere
     const state = bar(fullBar);
     expect(editKeyBar(state, { type: "place", item: TAB, slot: 0 })).toBe(state);
+  });
+
+  it("says which had no room, the bar or My keys, and My keys first: that edit is not made at all", () => {
+    const lines = (name: string): KeyBarItem[] => Array.from({ length: KEY_BAR_ITEMS_MAX }, (_, index) => ({ type: "text", text: `${name} ${index}`, enter: false }));
+    expect(keyBarEditRefusal(bar(lines("bar")), { type: "place", item: STATUS, slot: 0 })).toBe("bar");
+    expect(keyBarEditRefusal(bar(lines("bar")), { type: "place", item: TAB, slot: 0 })).toBe("bar");
+    expect(keyBarEditRefusal(bar(lines("bar"), lines("kept")), { type: "place", item: STATUS, slot: 0 })).toBe("my-keys");
+    // a key the bar already has only moves
+    expect(keyBarEditRefusal(bar(lines("bar"), lines("kept")), { type: "place", item: lines("bar")[3]!, slot: 0 })).toBeNull();
+    expect(keyBarEditRefusal(bar([ESC]), { type: "place", item: STATUS, slot: 0 })).toBeNull();
   });
 
   it("leaves My keys as they are when a key of the bar only changes place, full or not", () => {
@@ -103,13 +113,13 @@ describe("moving and removing a key", () => {
     const state = bar([ESC, STATUS], kept);
     for (const edit of [{ type: "remove", id: id(STATUS) }, { type: "reset" }] as const) {
       expect(editKeyBar(state, edit)).toBe(state);
-      expect(ownKeysFull(state, edit)).toBe(true);
+      expect(keyBarEditRefusal(state, edit)).toBe("my-keys");
     }
     // a key My keys already keep, or one that is not the person's own, leaves as ever
-    expect(ownKeysFull(state, { type: "remove", id: id(ESC) })).toBe(false);
+    expect(keyBarEditRefusal(state, { type: "remove", id: id(ESC) })).toBeNull();
     expect(editKeyBar(bar([ESC, kept[0]!], kept), { type: "remove", id: id(kept[0]!) })).toEqual(bar([ESC], kept));
     expect(editKeyBar(bar([ESC, kept[0]!], kept), { type: "reset" }).keyBarOwnKeys).toBe(kept);
-    expect(ownKeysFull(bar([ESC, STATUS]), { type: "remove", id: id(STATUS) })).toBe(false);
+    expect(keyBarEditRefusal(bar([ESC, STATUS]), { type: "remove", id: id(STATUS) })).toBeNull();
   });
 
   it("shows every key of the person's own in My keys, those only the bar holds past the limit too", () => {
@@ -137,6 +147,27 @@ describe("back to the default bar", () => {
 
   it("keeps the custom bar set aside earlier when the bar was a fixed layout", () => {
     expect(editKeyBar(bar([...KEY_BAR_LEAN_ITEMS], [], [ESC, F5]), { type: "reset" }).keyBarCustomItems).toEqual([ESC, F5]);
+  });
+
+  // an older build's bar: a key of the person's own that only the bar holds, set aside by choosing Lean
+  const editedLean = KEY_BAR_LEAN_ITEMS.slice(1);
+  const kept: KeyBarItem[] = Array.from({ length: KEY_BAR_OWN_MAX }, (_, index) => ({ type: "text", text: `line ${index}`, enter: false }));
+
+  it("keeps in My keys a key of the person's own that only the custom bar it replaces held", () => {
+    const reset = editKeyBar(bar(editedLean, [PREFIX], [ESC, STATUS]), { type: "reset" });
+    expect(reset.keyBarItems).toEqual(DEFAULT_KEY_BAR_ITEMS);
+    expect(reset.keyBarCustomItems).toEqual(editedLean);
+    expect(reset.keyBarOwnKeys).toEqual([PREFIX, STATUS]);
+  });
+
+  it("is not made when My keys have no room for a key the replaced custom bar alone held", () => {
+    const state = bar(editedLean, kept, [ESC, STATUS]);
+    expect(editKeyBar(state, { type: "reset" })).toBe(state);
+    expect(keyBarEditRefusal(state, { type: "reset" })).toBe("my-keys");
+    // a fixed layout replaces no custom bar: the key stays where it is held, and nothing is refused
+    const lean = bar([...KEY_BAR_LEAN_ITEMS], kept, [ESC, STATUS]);
+    expect(keyBarEditRefusal(lean, { type: "reset" })).toBeNull();
+    expect(editKeyBar(lean, { type: "reset" })).toEqual(bar([...DEFAULT_KEY_BAR_ITEMS], kept, [ESC, STATUS]));
   });
 });
 

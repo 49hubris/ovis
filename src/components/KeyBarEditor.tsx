@@ -7,7 +7,7 @@ import "./VoiceInput.css";
 import { KEY_BAR_ITEMS_MAX, keyBarItemId, keyBarItemLabel, keyBarLayoutOf, type KeyBarItem } from "../lib/keyBar.ts";
 import { watchKeyDrag } from "../lib/keyBarDrag.ts";
 import { carryKey, putCarriedKeyDown, trackCarriedKey, type CarriedKey } from "../lib/keyBarDrop.ts";
-import { editKeyBar, KEY_BAR_OWN_MAX, KEY_PALETTE_BASIC, KEY_PALETTE_FUNCTION, ownKeys, ownKeysFull, pushUndo, sameKeyBarState, type KeyBarEdit, type KeyBarEditState, type KeyBarUndoStep } from "../lib/keyBarEdit.ts";
+import { editKeyBar, KEY_BAR_OWN_MAX, KEY_PALETTE_BASIC, KEY_PALETTE_FUNCTION, keyBarEditRefusal, ownKeys, pushUndo, sameKeyBarState, type KeyBarEdit, type KeyBarEditState, type KeyBarUndoStep } from "../lib/keyBarEdit.ts";
 import { NO_STICKY_MODIFIERS } from "../lib/keys.ts";
 import { loadSettings, useSettings, wantsVoiceInput } from "../lib/settings.ts";
 import { SETTINGS_STORAGE_KEY } from "../lib/themeBoot.ts";
@@ -72,10 +72,16 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
 
   // the bar as this editor last knew it: what it opened on, then each change it made itself
   const known = useRef(stateOf(settings));
+  // the edit the status line last said had no room, until a change from elsewhere makes room for it
+  const refused = useRef<{ edit: KeyBarEdit; note: string } | null>(null);
   const apply = (edit: KeyBarEdit): boolean => {
     const before = storedState(own());
     const after = editKeyBar(before, edit);
-    setNote(ownKeysFull(before, edit) ? t("My keys is full. Delete one first.") : null);
+    // said of the very bar the edit was made on, which another tab may have changed since this one drew it
+    const refusal = keyBarEditRefusal(before, edit);
+    const said = refusal === "my-keys" ? t("My keys is full. Delete one first.") : refusal === "bar" ? t("The key bar is full.") : null;
+    refused.current = said === null ? null : { edit, note: said };
+    setNote(said);
     if (after === before) return false;
     update(after);
     // as it was saved, which is what a later Undo compares the bar with
@@ -86,20 +92,22 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
   };
   const place = (item: KeyBarItem, slot: number): boolean => {
     const changed = apply({ type: "place", item, slot });
-    const bar = own().keyBarItems;
-    const placed = bar.some((held) => keyBarItemId(held) === keyBarItemId(item));
-    if (placed && changed) showNext.current = keyBarItemId(item);
-    // a key just made is in My keys all the same
-    else if (!placed && bar.length >= KEY_BAR_ITEMS_MAX) setNote(t("The key bar is full."));
+    // a key made while the bar is full is in My keys, and nowhere to scroll to
+    if (changed && own().keyBarItems.some((held) => keyBarItemId(held) === keyBarItemId(item))) showNext.current = keyBarItemId(item);
     return changed;
   };
   // Undo takes back the editor's own changes only. A change of the bar from anywhere else (another
   // tab's edit, a layout chosen elsewhere) ends what can be undone, even when the bar later reads
-  // the same again: the steps kept were made on a bar that is no longer this one.
+  // the same again: the steps kept were made on a bar that is no longer this one. A word that the
+  // bar or My keys had no room goes once that change has made room.
   useEffect(() => {
     if (sameKeyBarState(stateOf(settings), known.current)) return;
     known.current = stateOf(settings);
     setUndo([]);
+    const asked = refused.current;
+    if (asked === null || keyBarEditRefusal(known.current, asked.edit) !== null) return;
+    refused.current = null;
+    setNote((current) => current === asked.note ? null : current);
   }, [settings.keyBarItems, settings.keyBarCustomItems, settings.keyBarOwnKeys]);
   const undoLast = (): void => {
     const last = undo.at(-1);
