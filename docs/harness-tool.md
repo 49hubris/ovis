@@ -229,7 +229,8 @@ pane that the owner answers; nothing starts there before an Allow. When the owne
 on <PC>", your later starts there need no card, until he removes that in Settings (then the sessions you opened
 under it refuse new tasks with `not_granted`). Until then the call answers
 `waiting_human`: call it again with the same key for the outcome (`not_granted` when denied, the `session` once
-started). A task for another PC fits the card (4000 characters), and `place` and `wait_s` do not apply there. On a
+started). A task for another PC fits the card (4000 characters), `place` does not apply there, and `wait_s` waits for the
+first turn once the start went, within what is left of the call. On a
 PC that runs its own Ovis the child is driven there, with the same calls; on a machine of herdr-core with no Ovis
 only agents whose mode is pinned on the command line start, and their results carry `fidelity: "guess"`: there is
 no transcript or hook there, only hc's reports and the screen. A depth setting in Settings and Windows transport

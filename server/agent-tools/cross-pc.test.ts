@@ -19,6 +19,8 @@ let dir: string, a: AgentToolHub, b: AgentToolHub, token: string, clock: number,
 let settingA: HarnessToolSetting, settingB: HarnessToolSetting, desk: Partial<Machine>, cardWaitMs: number | undefined;
 const toB: Record<string, any>[] = [];
 const reachedB: (() => void)[] = [];
+// a read of hc moves the clock on, so a wait measured on it ends (wait_s)
+let tick = 0;
 const runs: TerminalRunParams[] = [];
 const terminals = new Map<string, Partial<Terminal>>();
 let version: { mockRestore(): void };
@@ -30,7 +32,7 @@ const core: FapCore = {
     terminals.set(address, t);
     return t as Terminal;
   },
-  get: async address => (terminals.get(address) as Terminal | undefined) ?? null,
+  get: async address => { clock += tick; return (terminals.get(address) as Terminal | undefined) ?? null; },
   send: async () => ({ turn: 0, status: "working", started: true }),
   interrupt: async () => ({ key: "esc", outcome: "stopped" }),
   kill: async address => { terminals.set(address, { ...terminals.get(address), finished_ms: 1 }); },
@@ -44,7 +46,7 @@ const audit = (at: string) => readFileSync(join(at, "audit.jsonl"), "utf8").trim
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "fap-cross-pc-"));
-  clock = Date.now(); toB.length = 0; runs.length = 0; terminals.clear(); cardWaitMs = undefined;
+  clock = Date.now(); toB.length = 0; runs.length = 0; terminals.clear(); cardWaitMs = undefined; tick = 0;
   settingA = { level: "start", depth: 1, harnesses: ["claude"] };
   settingB = { level: "start", depth: 1, harnesses: ["claude"] };
   desk = { id: "m-desk", name: "desk", kind: "relay", relay: { server_id: "relay-desk", relay: "relay.test" } };
@@ -329,4 +331,15 @@ it("an SSH bridge, a PC this one only watches, and a named wire on a PC with no 
   expect(await call("open", { ...ask, key: "k3", on: "lab", wire: "acp" }, 5_000)).toMatchObject({ error: { code: "unsupported" } });
   expect(shown).toBe(0);
   off();
+});
+
+it("wait_s with a start on another PC waits for the first turn there once the person allowed it", async () => {
+  const card = raised();
+  const pending = call("open", { ...ask, wait_s: 5 });
+  answer(await card, 1);
+  tick = 1_000;
+  const opened = await pending;
+  expect(opened).toMatchObject({ kind: "session", session: { address: "m-desk/t21" }, sent: { accepted: true } });
+  expect("state" in opened || "result" in opened).toBe(true);
+  expect(toB.map(body => [body.verb, body.args.what, body.args.wait_s])).toContainEqual(["read", "result", 5]);
 });

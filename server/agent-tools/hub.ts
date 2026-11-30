@@ -605,7 +605,7 @@ export class AgentToolHub {
     if (pc.kind === "ssh" || pc.view_only) return refuse("unsupported", "That PC takes no agent starts from this one: open the agent there yourself.");
     if (pc.kind === "hc" && args.wire !== undefined && args.wire !== "terminal") return refuse("unsupported", "A PC with no Ovis runs agents in a terminal only.");
     if (typeof args.key !== "string") return refuse("bad_request", "A start on another PC needs a key: a person answers its card, and the same key reads the outcome.");
-    if (args.place !== undefined || args.wait_s !== undefined) return refuse("unsupported", "A session on another PC shows in that PC's Other terminals, and its turns are waited on with read.");
+    if (args.place !== undefined) return refuse("unsupported", "A session on another PC shows in that PC's Other terminals: leave place out.");
     if (typeof args.task === "string" && !cardShows(args.task)) return refuse("bad_request", "A task for another PC must show in full on its card: at most 4000 characters, no control characters.");
     if (run.started_by !== null && this.now() - (this.ledger.children.get(run.self)?.created ?? run.created_ms) >= HARNESS_LIMITS.child_minutes * 60_000) return refuse("time_limit", "This child no longer starts new work.");
     // a machine with no Ovis has only what hc tells: an agent whose mode no launch argument pins cannot be held there
@@ -635,7 +635,20 @@ export class AgentToolHub {
     if (!allowed()) return deny();
     const outcome = card.outcome as Record<string, unknown> | null;
     if (!outcome) return refuse("unavailable", `Starting on ${pc.name}: call open again with the same key for its outcome.`);
-    return repeated && isRecord(outcome.receipt) ? { ...outcome, receipt: { ...outcome.receipt, duplicate: true } } : outcome;
+    const answered = repeated && isRecord(outcome.receipt) ? { ...outcome, receipt: { ...outcome.receipt, duplicate: true } } : outcome;
+    // `wait_s`, as on this PC: the first turn's result within what is left of this call, read where the child runs
+    const secs = Math.min(Number(args.wait_s ?? 0), Math.floor(left() / 1000));
+    const session = isRecord(answered.session) ? String(answered.session.address) : "";
+    const row = this.ledger.children.get(session);
+    if (secs < 1 || answered.kind !== "session" || !isRecord(answered.sent) || !row) return answered;
+    const turn = String(answered.sent.turn_id);
+    const waited = row.remote ? await this.remote.forward(row, "read", { what: "result", turn, wait_s: secs }, signal) : await (async () => {
+      const state = await this.wait(run, row, turn, secs, signal) as Record<string, unknown>;
+      return isRecord(state.state) && state.state.state === "done" ? await this.driverOf(row).result(row, turn) as Record<string, unknown> : state;
+    })();
+    if (!allowed()) return deny();
+    const { contract: _contract, kind: _kind, session: _session, ...body } = waited;
+    return waited.kind === "result" ? { ...answered, result: body } : waited.kind === "state" ? { ...answered, state: body.state } : answered;
   }
   /**
    * The owner's "Always allow" pairs, for Settings: an agent (its run, as its card named it) and a PC. A pair whose run
