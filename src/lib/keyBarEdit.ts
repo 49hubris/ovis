@@ -29,18 +29,28 @@ export function isOwnKey(item: KeyBarItem): boolean {
   return !PALETTE_IDS.has(keyBarItemId(item));
 }
 
-/** My keys hold as many keys as a bar: past that the editor makes no new one, and the oldest gives way to a key that leaves the bar */
+/**
+ * My keys hold as many keys as a bar. Past that the editor makes no new one, and an edit that would
+ * have them keep one more (a key of the person's own leaving the bar) is not made: no key is dropped
+ * to make room.
+ */
 export const KEY_BAR_OWN_MAX = KEY_BAR_ITEMS_MAX;
 
-function withOwn(own: readonly KeyBarItem[], items: readonly KeyBarItem[]): KeyBarItem[] {
+function joinOwn(own: readonly KeyBarItem[], items: readonly KeyBarItem[]): KeyBarItem[] {
   const ids = new Set(own.map(keyBarItemId));
   const added = items.filter((item) => isOwnKey(item) && !ids.has(keyBarItemId(item)));
-  return added.length === 0 ? own as KeyBarItem[] : [...own, ...added].slice(-KEY_BAR_OWN_MAX);
+  return added.length === 0 ? own as KeyBarItem[] : [...own, ...added];
+}
+
+/** `own` keeping the keys of the person's own among `items` too, or null when My keys have no room for them */
+function withOwn(own: readonly KeyBarItem[], items: readonly KeyBarItem[]): KeyBarItem[] | null {
+  const kept = joinOwn(own, items);
+  return kept !== own && kept.length > KEY_BAR_OWN_MAX ? null : kept;
 }
 
 /** My keys: the kept ones in the order they were made, then those only the bar holds */
 export function ownKeys(state: Pick<KeyBarEditState, "keyBarItems" | "keyBarOwnKeys">): KeyBarItem[] {
-  return withOwn(state.keyBarOwnKeys.filter(isOwnKey), state.keyBarItems);
+  return joinOwn(state.keyBarOwnKeys.filter(isOwnKey), state.keyBarItems);
 }
 
 export type KeyBarEdit =
@@ -51,6 +61,22 @@ export type KeyBarEdit =
   /** a key of the person's own, gone from the bar, from the custom bar set aside and from My keys */
   | { type: "forget"; id: string }
   | { type: "reset" };
+
+/** the keys an edit would have My keys keep */
+function keptBy(state: KeyBarEditState, edit: KeyBarEdit): readonly KeyBarItem[] {
+  const items = state.keyBarItems;
+  switch (edit.type) {
+    case "place": return items.some((item) => keyBarItemId(item) === keyBarItemId(edit.item)) ? [] : [edit.item];
+    case "remove": return items.filter((item) => keyBarItemId(item) === edit.id);
+    case "reset": return items;
+    default: return [];
+  }
+}
+
+/** true when `edit` is not made because My keys have no room for a key it would keep there */
+export function ownKeysFull(state: KeyBarEditState, edit: KeyBarEdit): boolean {
+  return withOwn(state.keyBarOwnKeys, keptBy(state, edit)) === null;
+}
 
 function sameOrder(a: readonly KeyBarItem[], b: readonly KeyBarItem[]): boolean {
   return a.length === b.length && a.every((item, index) => keyBarItemId(item) === keyBarItemId(b[index]!));
@@ -64,11 +90,13 @@ export function editKeyBar(state: KeyBarEditState, edit: KeyBarEdit): KeyBarEdit
       const placedId = keyBarItemId(edit.item);
       const others = items.filter((item) => keyBarItemId(item) !== placedId);
       const moving = others.length !== items.length;
-      if (!moving && items.length >= KEY_BAR_ITEMS_MAX) return state;
-      const slot = Math.max(0, Math.min(edit.slot, others.length));
-      const placed = [...others.slice(0, slot), items.find((item) => keyBarItemId(item) === placedId) ?? edit.item, ...others.slice(slot)];
       // a key new to the bar is kept in My keys; a move changes the bar's order and nothing of My keys
       const own = moving ? state.keyBarOwnKeys : withOwn(state.keyBarOwnKeys, [edit.item]);
+      if (own === null) return state;
+      // a full bar takes no key, and a key just made is still kept
+      if (!moving && items.length >= KEY_BAR_ITEMS_MAX) return own === state.keyBarOwnKeys ? state : { ...state, keyBarOwnKeys: own };
+      const slot = Math.max(0, Math.min(edit.slot, others.length));
+      const placed = [...others.slice(0, slot), items.find((item) => keyBarItemId(item) === placedId) ?? edit.item, ...others.slice(slot)];
       if (sameOrder(placed, items) && own === state.keyBarOwnKeys) return state;
       return { ...state, keyBarItems: placed, keyBarOwnKeys: own };
     }
@@ -82,8 +110,9 @@ export function editKeyBar(state: KeyBarEditState, edit: KeyBarEdit): KeyBarEdit
     }
     case "remove": {
       const removed = items.find((item) => keyBarItemId(item) === edit.id);
-      if (removed === undefined) return state;
-      return { ...state, keyBarItems: items.filter((item) => item !== removed), keyBarOwnKeys: withOwn(state.keyBarOwnKeys, [removed]) };
+      const own = removed === undefined ? null : withOwn(state.keyBarOwnKeys, [removed]);
+      if (own === null) return state;
+      return { ...state, keyBarItems: items.filter((item) => item !== removed), keyBarOwnKeys: own };
     }
     case "forget": {
       const without = (keys: readonly KeyBarItem[]): KeyBarItem[] => keys.filter((item) => keyBarItemId(item) !== edit.id);
@@ -95,8 +124,9 @@ export function editKeyBar(state: KeyBarEditState, edit: KeyBarEdit): KeyBarEdit
     }
     case "reset": {
       const chosen = chooseKeyBarLayout("full", items, state.keyBarCustomItems);
-      if (sameOrder(chosen.keyBarItems, items)) return state;
-      return { ...chosen, keyBarOwnKeys: withOwn(state.keyBarOwnKeys, items) };
+      const own = withOwn(state.keyBarOwnKeys, items);
+      if (own === null || sameOrder(chosen.keyBarItems, items)) return state;
+      return { ...chosen, keyBarOwnKeys: own };
     }
   }
 }

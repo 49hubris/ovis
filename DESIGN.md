@@ -6052,7 +6052,9 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   sends. A key of the person's own stays in **My keys** when it leaves the bar (`keyBarOwnKeys`,
   this device only, under its own key `ovis:key-bar-own`, which a build from before it never
   writes) until its delete button removes it, from the bar and from a custom bar set aside too.
-  My keys hold 64; past that New key makes none and says so.
+  My keys hold 64; past that New key makes none and says so, and a key of the person's own that
+  they have no room to keep stays on the bar (Remove and Restore defaults say why) rather than
+  push an older one out. A key made while the bar is full is kept in My keys.
 - Settings → Terminal → **Key bar layout** offers three cards, each with its keys drawn as tiny
   caps: **Lean**, **All keys** (the default row
   above, still the default) and **Custom** (whatever the editor holds; any edit there makes the bar

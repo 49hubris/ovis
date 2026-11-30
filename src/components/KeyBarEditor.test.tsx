@@ -4,6 +4,7 @@ import { act } from "react";
 import { DEFAULT_KEY_BAR_ITEMS, KEY_BAR_ITEMS_MAX, type KeyBarItem } from "../lib/keyBar.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { KEY_BAR_OWN_STORAGE_KEY, KEY_BAR_STORAGE_KEY, loadSettings, sanitizeSettings, saveSettings, SettingsProvider } from "../lib/settings.ts";
+import { KEY_PALETTE_BASIC, KEY_PALETTE_FUNCTION } from "../lib/keyBarEdit.ts";
 import { KeyBarEditor } from "./KeyBarEditor.tsx";
 
 const ESC: KeyBarItem = { type: "key", key: "Escape" };
@@ -212,6 +213,29 @@ describe("the key bar editor", () => {
     await press(page.one('.key-bar-new-key button[type="submit"]'));
     expect(status()).toBe("My keys is full. Delete a key to make a new one.");
     expect(saved()).toEqual(DEFAULT_KEY_BAR_ITEMS);
+  });
+
+  it("keeps a key made while the bar is full in My keys, and says the bar is full", async () => {
+    const lines: KeyBarItem[] = Array.from({ length: KEY_BAR_ITEMS_MAX }, (_, index) => ({ type: "text", text: `line ${index}`, enter: false }));
+    const fullBar = [...KEY_PALETTE_BASIC, ...KEY_PALETTE_FUNCTION, ...lines].slice(0, KEY_BAR_ITEMS_MAX);
+    await open({ saved: { keyBarItems: fullBar } });
+    expect(saved()).toHaveLength(KEY_BAR_ITEMS_MAX);
+    await press(page.one(".key-bar-editor-new"));
+    await page.type(page.container.querySelector<HTMLInputElement>(".key-bar-new-key input")!, "git status");
+    await press(page.one('.key-bar-new-key button[type="submit"]'));
+    expect(status()).toBe("The key bar is full.");
+    expect(saved()).toEqual(fullBar);
+    expect(loadSettings().keyBarOwnKeys).toContainEqual(STATUS);
+    expect(chip("git status").getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("leaves a key of the person's own on the bar when My keys have no room for it, and says why", async () => {
+    const full: KeyBarItem[] = Array.from({ length: KEY_BAR_ITEMS_MAX }, (_, index) => ({ type: "text", text: `line ${index}`, enter: false }));
+    await open({ saved: { keyBarItems: [ESC, STATUS], keyBarOwnKeys: full } });
+    await press(chip("git status"));
+    expect(status()).toBe("My keys is full. Delete one first.");
+    expect(saved()).toEqual([ESC, STATUS]);
+    expect(loadSettings().keyBarOwnKeys).toEqual(full);
   });
 
   it("makes no new key once My keys is full, and says so", async () => {
