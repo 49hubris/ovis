@@ -56,7 +56,7 @@ export interface KeyBarProps {
   mic?: ReactNode;
   /**
    * the Input line switch shows while typing goes straight to the terminal too: a Custom bar's. Lean
-   * and All keys show it only while the input line is on, to put it away
+   * and Basic show it only while the input line is on, to put it away
    */
   lineSwitch?: boolean;
   /** the pane is the one in front: a panel of a pane switched away from closes, so it cannot send there */

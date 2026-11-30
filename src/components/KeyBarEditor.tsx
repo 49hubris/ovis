@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight, Mic, RotateCcw, Trash2, Undo2, type LucideIc
 import "./KeyBarEditor.css";
 import "./VoiceInput.css";
 
-import { KEY_BAR_ITEMS_MAX, keyBarItemId, keyBarItemLabel, keyBarLayoutOf, type KeyBarItem } from "../lib/keyBar.ts";
+import { KEY_BAR_CUSTOM_STYLES, KEY_BAR_ITEMS_MAX, keyBarFloats, keyBarItemId, keyBarItemLabel, keyBarLayoutOf, type KeyBarCustomStyle, type KeyBarItem } from "../lib/keyBar.ts";
 import { watchKeyDrag } from "../lib/keyBarDrag.ts";
 import { carryKey, putCarriedKeyDown, trackCarriedKey, type CarriedKey } from "../lib/keyBarDrop.ts";
 import { editKeyBar, KEY_BAR_OWN_MAX, KEY_PALETTE_BASIC, KEY_PALETTE_FUNCTION, keyBarEditRefusal, ownKeys, pushUndo, sameKeyBarState, type KeyBarEdit, type KeyBarEditState, type KeyBarUndoStep } from "../lib/keyBarEdit.ts";
@@ -25,6 +25,28 @@ function barDataKey(item: KeyBarItem): string {
   if (item.type === "modifier") return MODIFIER_KEY[item.modifier];
   if (item.type === "key" && item.modifiers === undefined && item.label === undefined) return item.key;
   return keyBarItemId(item);
+}
+
+/** a mouse wheel's line, where the wheel counts lines and not pixels */
+const WHEEL_LINE_PX = 40;
+
+/** How a Custom bar is drawn, each choice with the bar in small: Lean's rounded row, or Basic's bar the screen's width. */
+function KeyBarStyleChoice({ value, onChange }: { value: KeyBarCustomStyle; onChange: (style: KeyBarCustomStyle) => void }) {
+  const t = useT();
+  const heading = t("Bar style");
+  return (
+    <section className="key-bar-editor-group">
+      <h3 className="key-bar-editor-heading">{heading}</h3>
+      <div className="key-bar-editor-chips" role="group" aria-label={heading}>
+        {KEY_BAR_CUSTOM_STYLES.map((style) => (
+          <button type="button" key={style} className="key key-bar-editor-style" data-style={style} aria-pressed={value === style} onClick={() => onChange(style)}>
+            <span className="key-bar-editor-style-art" aria-hidden="true"><span /><span /><span /></span>
+            {style === "lean" ? t("Lean|key bar layout") : t("Basic|key bar layout")}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
 }
 
 const nothing = (): void => {};
@@ -83,7 +105,9 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
     refused.current = said === null ? null : { edit, note: said };
     setNote(said);
     if (after === before) return false;
-    update(after);
+    // a bar edited out of Lean or Basic starts as a Custom bar that looks as that layout did
+    const from = keyBarLayoutOf(before.keyBarItems);
+    update(from !== "custom" && keyBarLayoutOf(after.keyBarItems) === "custom" ? { ...after, keyBarCustomStyle: from } : after);
     // as it was saved, which is what a later Undo compares the bar with
     known.current = stateOf(own());
     const step = { before, after: known.current };
@@ -212,7 +236,8 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
         const chip = target.closest<HTMLElement>("[data-palette-key]");
         if (chip !== null) return chip.getAttribute("aria-disabled") === "true" ? null : { id: chip.dataset["paletteKey"]!, element: chip };
         const barItem = phone.contains(target) ? barItemAt(target) : null;
-        return barItem === null ? null : { id: keyBarItemId(barItem.item), element: barItem.key };
+        const row = barItem?.key.closest<HTMLElement>(".key-bar-row") ?? null;
+        return barItem === null ? null : { id: keyBarItemId(barItem.item), element: barItem.key, ...(row === null ? {} : { swipes: row }) };
       },
       onLift: ({ id, element }, x) => {
         const row = phone.querySelector<HTMLElement>(".key-bar-row");
@@ -244,11 +269,16 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
     const silence = (event: Event): void => event.stopPropagation();
     const silenced = ["pointerdown", "pointermove", "pointerup", "pointercancel", "lostpointercapture", "mousedown", "contextmenu"];
     for (const type of silenced) phone.addEventListener(type, silence, true);
+    // a mouse's press on a key takes no focus, which would pick the key a drag only scrolls past: its click does
+    const noFocus = (event: MouseEvent): void => {
+      if (barItemAt(event.target as Element) !== null) event.preventDefault();
+    };
     const onClick = (event: MouseEvent): void => {
       event.stopPropagation();
       const target = event.target as Element;
       const barItem = barItemAt(target);
       if (barItem !== null) {
+        barItem.key.focus();
         setPicked(keyBarItemId(barItem.item));
         setNote(null);
       } else if (target.closest(".key-bar-pinned") !== null) setNote(live.current.notes.pinned);
@@ -275,16 +305,27 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
       else return;
       event.preventDefault();
     };
+    // a mouse wheel turns the row sideways, as a trackpad's sideways swipe does by itself
+    const onWheel = (event: WheelEvent): void => {
+      const row = event.target instanceof Element ? event.target.closest(".key-bar")?.querySelector<HTMLElement>(".key-bar-row") ?? null : null;
+      if (row === null || event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX) || row.scrollWidth <= row.clientWidth) return;
+      event.preventDefault();
+      row.scrollLeft += event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * WHEEL_LINE_PX : event.deltaY;
+    };
+    phone.addEventListener("mousedown", noFocus, true);
     phone.addEventListener("click", onClick, true);
     phone.addEventListener("focusin", onFocus);
     phone.addEventListener("keydown", onKeyDown);
+    phone.addEventListener("wheel", onWheel, { passive: false });
     return () => {
       stopDrag();
       settle();
       for (const type of silenced) phone.removeEventListener(type, silence, true);
+      phone.removeEventListener("mousedown", noFocus, true);
       phone.removeEventListener("click", onClick, true);
       phone.removeEventListener("focusin", onFocus);
       phone.removeEventListener("keydown", onKeyDown);
+      phone.removeEventListener("wheel", onWheel);
     };
   }, [own]);
 
@@ -302,6 +343,7 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
         canCreate={mine.length < KEY_BAR_OWN_MAX} onCreateRefused={() => setNote(t("My keys is full. Delete a key to make a new one."))}
         onToggle={(item) => { if (onBar.has(keyBarItemId(item))) apply({ type: "remove", id: keyBarItemId(item) }); else place(item, items.length); }}
         onForget={(id) => { apply({ type: "forget", id }); }} onCreate={(item) => place(item, items.length)}>
+        {touch && layout === "custom" && <KeyBarStyleChoice value={settings.keyBarCustomStyle} onChange={(keyBarCustomStyle) => update({ keyBarCustomStyle })} />}
         {children}
       </KeyBarPalette>
       <div className="key-bar-editor-dock">
@@ -324,7 +366,7 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
           <KeyBar items={items} modifiers={NO_STICKY_MODIFIERS} onKey={nothing} onToggleModifier={nothing} onText={nothing}
             {...(touch ? { directTyping: direct, onToggleDirect: nothing, onPaste: nothing, onToggleKeyboard: nothing } : {})}
             {...(touch && direct && settings.terminalAttachButton ? { onAttach: noAttach } : {})}
-            floating={touch && layout === "lean"} lineSwitch={layout === "custom"}
+            floating={touch && keyBarFloats(items, settings.keyBarCustomStyle)} lineSwitch={layout === "custom"}
             mic={touch && direct && wantsVoiceInput(settings.voiceInput, "terminal", false) ? <span className="key-bar-mic"><span className="voice-mic-wrap"><button type="button" className="voice-mic" aria-label={t("Microphone")}><Mic aria-hidden="true" /></button></span></span> : undefined} />
           <p id={hintId} hidden>{t("Arrow keys choose a key, Shift with an arrow moves it, and Delete takes it off the bar.")}</p>
         </div>

@@ -70,6 +70,46 @@ describe("the key bar editor", () => {
     expect(chip("Escape").getAttribute("aria-pressed")).toBe("false");
   });
 
+  const floats = () => page.one(".key-bar-editor-phone .key-bar").classList.contains("is-floating");
+  const styleChip = (style: "lean" | "full") => page.one<HTMLButtonElement>(`.key-bar-editor-style[data-style="${style}"]`);
+
+  it("keeps Lean's floating row when a Lean bar is edited into a Custom one", async () => {
+    await open({ saved: { keyBarItems: KEY_BAR_LEAN_ITEMS } });
+    expect(floats()).toBe(true);
+    expect(page.container.querySelectorAll(".key-bar-editor-style")).toHaveLength(0);
+    await press(chip("F5"));
+    expect(saved()).toEqual([...KEY_BAR_LEAN_ITEMS, F5]);
+    expect(loadSettings().keyBarCustomStyle).toBe("lean");
+    expect(floats()).toBe(true);
+    expect(styleChip("lean").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("keeps Basic's bar when a Basic bar is edited, whatever style an earlier Custom bar had", async () => {
+    await open({ saved: { keyBarCustomStyle: "lean" } });
+    await press(chip("F5"));
+    expect(loadSettings().keyBarCustomStyle).toBe("full");
+    expect(floats()).toBe(false);
+    expect(styleChip("full").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("draws a Custom bar in the style its two chips choose, and saves the choice", async () => {
+    await open({ saved: { keyBarItems: [ESC, F5] } });
+    expect(floats()).toBe(false);
+    await press(styleChip("lean"));
+    expect(loadSettings().keyBarCustomStyle).toBe("lean");
+    expect(floats()).toBe(true);
+    expect(saved()).toEqual([ESC, F5]);
+    await press(styleChip("full"));
+    expect(loadSettings().keyBarCustomStyle).toBe("full");
+    expect(floats()).toBe(false);
+  });
+
+  it("offers no style where no bar floats: on a screen without touch", async () => {
+    await open({ touch: false, saved: { keyBarItems: [ESC, F5], keyBarCustomStyle: "lean" } });
+    expect(page.container.querySelectorAll(".key-bar-editor-style")).toHaveLength(0);
+    expect(floats()).toBe(false);
+  });
+
   it("says why the keyboard key and Paste stay where they are, and changes nothing", async () => {
     await open();
     await press(barKey("keyboard"));
