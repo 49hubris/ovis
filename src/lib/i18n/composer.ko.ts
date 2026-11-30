@@ -252,6 +252,7 @@ export const COMPOSER_KO: Record<string, string> = {
   "Use the tool {tool}": "{tool} 도구 사용",
   "Allows every {action} request in this project from now on": "이제부터 이 프로젝트의 {action} 요청을 모두 허용합니다",
   "Allows these in this project from now on: {patterns}": "이제부터 이 프로젝트에서 다음을 허용합니다: {patterns}",
+  "Always allow this agent on {pc}": "이 에이전트는 {pc}에서 항상 허용",
   "Start an agent on another PC": "다른 PC에서 에이전트 시작",
   "Start {harness} on {pc}?": "{pc}에서 {harness}를 시작할까요?",
   "Asked by: {caller}\nPC: {pc} ({reach})\nAgent: {harness}\nFolder: {folder}\nTask: {task}\n\nAllowing opens one session there; what the agent sends it later needs no card.": "요청한 쪽: {caller}\nPC: {pc} ({reach})\n에이전트: {harness}\n폴더: {folder}\n작업: {task}\n\n허용하면 그 PC에 세션이 하나 열립니다. 이후 에이전트가 보내는 메시지에는 카드가 뜨지 않습니다.",

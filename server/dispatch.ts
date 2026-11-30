@@ -5,7 +5,7 @@ import { connectionData, type createCore, type SocketData } from "./core/index.t
 import type { ClientConnectionLog } from "./client-connection-log.ts";
 import type { RequestLog } from "./request-log.ts";
 import { handlePaneRequest } from "./pane-routes.ts";
-import { fapDevice, fapRunning, personHeldReceipt } from "./agent-tools/launch.ts";
+import { alwaysAllowed, fapDevice, fapRunning, personHeldReceipt, revokeAlways } from "./agent-tools/launch.ts";
 import { handleIntegrationsRequest } from "./integrations-routes.ts";
 import type { OrderSequence } from "./order-sequence.ts";
 import type { HealthAuth, ObservedIngress, SecuritySummary, SessionSnapshot } from "../shared/protocol.ts";
@@ -1048,6 +1048,16 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
     if (body instanceof Response) return body;
     const who = { id: access.level === "full" ? access.device?.id ?? access.via : "unknown", role: readOnly ? "watch" as const : "drive" as const };
     return jsonResponse(await fapDevice(body, who, request.signal));
+  }
+  // Settings → Agents: the owner's "Always allow" pairs for starts on other PCs; any device that gets in sees them, only the
+  // owner takes one back (a pair lets an agent start work on another PC with no card)
+  if (pathname === "/api/agent-tools/always" && fapRunning()) {
+    setRequestRoute(pathname);
+    if (request.method === "GET") return jsonResponse({ pairs: alwaysAllowed() });
+    if (request.method !== "DELETE") return badRequest("method_not_allowed", "Use GET or DELETE.");
+    if (!ownerAccess(access)) return jsonResponse({ error: { code: "owner_only", message: "Only the owner can take back an Always allow." } }, 403);
+    const id = url.searchParams.get("id") ?? "";
+    return revokeAlways(id) ? jsonResponse({ ok: true }) : jsonResponse({ error: { code: "not_found", message: "No such pair." } }, 404);
   }
   const paneResponse = await handlePaneRequest(request, url, pathname, { ...options, approvals });
   if (paneResponse) return paneResponse;

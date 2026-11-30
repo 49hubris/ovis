@@ -43,6 +43,10 @@ export function deviceFapEvents(who: string, after: { epoch: string; seq: number
   if (!hub) { write(refuse("unavailable", "Agent tools are not running on this PC.")); return Promise.resolve(); }
   return hub.deviceEvents(who, after, alive, write, signal);
 }
+/** The owner's "Always allow" pairs for starts on other PCs (AgentToolHub.alwaysAllowed), for Settings. */
+export function alwaysAllowed(): ReturnType<AgentToolHub["alwaysAllowed"]> { return hub?.alwaysAllowed() ?? []; }
+/** Takes one back at once (AgentToolHub.revokeAlways); false when there is no such pair. */
+export function revokeAlways(id: string): boolean { return hub?.revokeAlways(id) ?? false; }
 /** What the chat typed into a pane, as a FAP turn with its receipt (AgentToolHub.chatSent); null where none is kept. */
 export function chatSentThroughFap(pane: string, agent: string, text: string, who: string, at: number): { turn_id: string; receipt: object } | null {
   return hub?.chatSent(pane, agent, text, who, at) ?? null;

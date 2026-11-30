@@ -105,5 +105,9 @@ function here(machine: string, body: Record<string, unknown>): Record<string, un
   if (typeof out.session === "string") out.session = `${machine}/${out.session}`;
   if (isRecord(out.session)) out.session = { ...out.session, address: `${machine}/${String(out.session.address)}`, machine, parent: null };
   if (isRecord(out.receipt)) out.receipt = { ...out.receipt, session: `${machine}/${String(out.receipt.session)}` };
+  for (const field of ["final_message", "error"] as const) {
+    const words = out[field];
+    if (isRecord(words) && typeof words.from === "string") out[field] = { ...words, from: `${machine}/${words.from}` };
+  }
   return out.kind === "refusal" || out.kind === undefined ? out : answer(String(out.kind), (({ contract: _c, kind: _k, ...rest }) => rest)(out));
 }

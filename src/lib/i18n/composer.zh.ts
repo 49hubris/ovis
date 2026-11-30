@@ -252,6 +252,7 @@ export const COMPOSER_ZH: Record<string, string> = {
   "Use the tool {tool}": "使用工具 {tool}",
   "Allows every {action} request in this project from now on": "今后允许此项目中的所有 {action} 请求",
   "Allows these in this project from now on: {patterns}": "今后在此项目中允许以下内容：{patterns}",
+  "Always allow this agent on {pc}": "始终允许此智能体在 {pc} 上启动",
   "Start an agent on another PC": "在另一台电脑上启动智能体",
   "Start {harness} on {pc}?": "要在 {pc} 上启动 {harness} 吗？",
   "Asked by: {caller}\nPC: {pc} ({reach})\nAgent: {harness}\nFolder: {folder}\nTask: {task}\n\nAllowing opens one session there; what the agent sends it later needs no card.": "请求方：{caller}\n电脑：{pc}（{reach}）\n智能体：{harness}\n文件夹：{folder}\n任务：{task}\n\n允许后会在该电脑上打开一个会话；之后智能体发送的内容不再需要卡片。",

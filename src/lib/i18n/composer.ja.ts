@@ -252,6 +252,7 @@ export const COMPOSER_JA: Record<string, string> = {
   "Use the tool {tool}": "ツール {tool} を使用",
   "Allows every {action} request in this project from now on": "今後、このプロジェクトの {action} リクエストをすべて許可します",
   "Allows these in this project from now on: {patterns}": "今後、このプロジェクトで次を許可します: {patterns}",
+  "Always allow this agent on {pc}": "このエージェントを {pc} で常に許可",
   "Start an agent on another PC": "別の PC でエージェントを開始",
   "Start {harness} on {pc}?": "{pc} で {harness} を開始しますか？",
   "Asked by: {caller}\nPC: {pc} ({reach})\nAgent: {harness}\nFolder: {folder}\nTask: {task}\n\nAllowing opens one session there; what the agent sends it later needs no card.": "依頼元: {caller}\nPC: {pc}（{reach}）\nエージェント: {harness}\nフォルダ: {folder}\nタスク: {task}\n\n許可するとその PC でセッションが 1 つ開きます。その後エージェントが送る内容にカードは出ません。",

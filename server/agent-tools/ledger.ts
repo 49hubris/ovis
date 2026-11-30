@@ -29,6 +29,8 @@ export interface ToolChild {
   readonly machine?: string;
   /** a child another PC's own Ovis runs (drivers/remote.ts): its session as that Ovis described it, by its own address */
   readonly remote?: SessionRef;
+  /** the "Always allow" it was opened under (cards.ts): once the owner takes that back, it takes no more tasks */
+  grant?: string;
   /** `seq`: the keeper's turn sequence for an ACP child, hc's turn number when typed for a terminal child (`term`) */
   turns: { key: string | null; n: number; seq: number | null; end: string | null; term?: TermTurn }[];
 }
@@ -43,12 +45,12 @@ export interface TermTurn {
   /** sent as data through the agent's own server (turn/start), whose end for this turn alone ends it while it is up */
   sdk?: boolean; sdk_lost?: boolean;
 }
-type Launch = Pick<ToolChild, "run" | "starter" | "parent" | "harness" | "version" | "created" | "drive" | "principal" | "place" | "hooked" | "machine" | "remote">;
+type Launch = Pick<ToolChild, "run" | "starter" | "parent" | "harness" | "version" | "created" | "drive" | "principal" | "place" | "hooked" | "machine" | "remote" | "grant">;
 function isLaunch(v: unknown): v is Launch {
   return isRecord(v) && ["run","starter","parent","harness"].every(k => typeof v[k] === "string") && typeof v.created === "number"
     && (v.version === undefined || typeof v.version === "string")
     && (v.drive === undefined || v.drive === "acp" || v.drive === "sdk" || v.drive === "terminal") && (v.principal === undefined || v.principal === "agent" || v.principal === "pane" || v.principal === "device" || v.principal === "pc")
-    && (v.machine === undefined || typeof v.machine === "string") && (v.remote === undefined || isRecord(v.remote) && typeof v.remote.address === "string")
+    && (v.machine === undefined || typeof v.machine === "string") && (v.grant === undefined || typeof v.grant === "string") && (v.remote === undefined || isRecord(v.remote) && typeof v.remote.address === "string")
     && (v.hooked === undefined || typeof v.hooked === "boolean") && (v.sdk === undefined || typeof v.sdk === "boolean")
     && (v.place === undefined || v.place === null || isRecord(v.place) && typeof v.place.workspace_id === "string" && typeof v.place.tab_id === "string");
 }
@@ -113,9 +115,9 @@ export class Ledger {
       run: row.starter, parent: row.parent, child: row.terminal, machine: row.machine ?? "local", harness: row.harness, verb, turn_id: turn === null ? null : `${row.id}.${turn}`, stop_reason: end });
   }
   /** A person's answer to a start on another PC (the G3 card): which device, for which run and pane, where and what. Never the task. */
-  auditApproval(card: { id: string; run: string; pane: string; machine: string; harness: string }, by: string, allowed: boolean): AuditRecord {
+  auditApproval(card: { id: string; run: string; pane: string; machine: string; harness: string }, by: string, answer: "allowed" | "denied" | "always"): AuditRecord {
     return this.write({ id: randomBytes(8).toString("hex"), at: new Date().toISOString(), principal: "device", via: "terminal", run: `device:${by}`, parent: card.pane,
-      child: card.id, machine: card.machine, harness: card.harness, verb: "approve", turn_id: null, stop_reason: allowed ? "allowed" : "denied", asked_by: card.run });
+      child: card.id, machine: card.machine, harness: card.harness, verb: "approve", turn_id: null, stop_reason: answer, asked_by: card.run });
   }
   /** The one refusal a person would want to see (FAP design 5.3): an agent acting on a terminal a person owns. */
   auditRefusal(caller: { run: string; self: string; principal: AuditRecord["principal"] }, terminal: string, harness: string, verb: "send" | "interrupt" | "close"): AuditRecord {

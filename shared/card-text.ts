@@ -86,6 +86,7 @@ const CARD_TEXT = [
   "Allows these in this project from now on: {patterns}",
   "Start an agent on another PC",
   "Start {harness} on {pc}?",
+  "Always allow this agent on {pc}",
   "Asked by: {caller}\nPC: {pc} ({reach})\nAgent: {harness}\nFolder: {folder}\nTask: {task}\n\nAllowing opens one session there; what the agent sends it later needs no card.",
   "its own Ovis runs it",
   "no Ovis there: the terminal only",

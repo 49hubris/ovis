@@ -5,7 +5,7 @@ import { writeStateDocument } from "../state-document.ts";
 import { HARNESS_LIMITS } from "../../shared/harness-tool.ts";
 import { readProcessBirth } from "../process-owner.ts";
 import { localPane, procLink, sameKey, type PaneKey, type PaneTerminal } from "./pane-proof.ts";
-import { idPattern, paneRegistry, readPaneRuns, readTokenRuns, type PaneSaved, type Run, type RunState, type Saved } from "./run-state.ts";
+import { idPattern, paneRegistry, peerRegistry, readPaneRuns, readPeerRuns, readTokenRuns, type PaneSaved, type Run, type RunState, type Saved } from "./run-state.ts";
 
 export type { Run } from "./run-state.ts";
 /** The harness name of a pane's own run (bindPane): a caller proven by its pane, not by a token. */
@@ -56,19 +56,24 @@ export class RunStore {
   private readonly entries = new Map<string, Saved>();
   private readonly pending = new Map<string, { depth: number; hash: string }>();
   private readonly panes = new Map<string, PaneSaved>();
-  /** the runs of other PCs' agents (`bindPeer`), kept in memory only: their calls carry who they are each time */
+  /** the runs of other PCs' agents (`bindPeer`): their calls carry who they are each time; their starts are kept on disk */
   private readonly peers = new Map<string, RunState>();
   constructor(readonly dir: string, private readonly paneRunEpoch: () => string | null = () => null) {
     privateDir(dir);
     for (const row of readTokenRuns(dir)) this.entries.set(row.run.id, row);
     for (const row of readPaneRuns(dir, paneRunEpoch())) this.panes.set(row.run.id, row);
+    for (const row of readPeerRuns(dir)) this.peers.set(row.run.id, { run: row.run, ...(row.starts && { starts: row.starts }) });
   }
   /** Each registry is written alone, so a pane registry that cannot be written never fails a token run, nor the reverse. */
   private save(which: "tokens" | "panes" = "tokens"): void {
     if (which === "panes") writePrivate(paneRegistry(this.dir), JSON.stringify([...this.panes.values()]));
     else writePrivate(join(this.dir, "runs.json"), JSON.stringify([...this.entries.values()]));
   }
-  private saveFor(id: string): void { if (!this.peers.has(id)) this.save(this.panes.has(id) ? "panes" : "tokens"); }
+  private saveFor(id: string): void {
+    if (!this.peers.has(id)) { this.save(this.panes.has(id) ? "panes" : "tokens"); return; }
+    // only what a start needs again is kept: the keys it started under, not the call counts
+    writePrivate(peerRegistry(this.dir), JSON.stringify([...this.peers.values()].map(({ run, starts }) => ({ run, ...(starts && { starts }) }))));
+  }
   private row(id: string): RunState | undefined { return this.entries.get(id) ?? this.panes.get(id) ?? this.peers.get(id); }
   private put(id: string, row: RunState): void {
     const pane = this.panes.get(id), token = this.entries.get(id), peer = this.peers.get(id);
@@ -101,6 +106,7 @@ export class RunStore {
     if (known) return known.run;
     const peer: Run = { id, self: "", depth: 0, started_by: null, root: id, harness: PEER_RUN, created_ms: Date.now() };
     this.peers.set(id, { run: peer });
+    this.saveFor(id);
     return peer;
   }
   /** The run while it lasts: a token run until it is revoked, a pane run while its pane is the one proven. */
@@ -234,6 +240,7 @@ export class RunStore {
     this.entries.clear();
     this.panes.clear();
     this.peers.clear();
+    rmSync(peerRegistry(this.dir), { force: true });
     for (const dir of ["tokens", "mcp"]) rmSync(join(this.dir, dir), { recursive: true, force: true });
     this.save("tokens");
     this.save("panes");

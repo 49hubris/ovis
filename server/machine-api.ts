@@ -28,6 +28,8 @@ export const accountRoster = (layout: AgentRowTokens | null, machines: Machine[]
  * Updating this PC's PCs, as switching its own runtime (dispatch.ts): only its owner, from this app's own page (the
  * update header, same origin, no query).
  */
+/** the most of one FAP call passed to another PC: a task is far smaller (shared/launch-rules.ts) */
+const FAP_CALL_MAX = 256 * 1024;
 const OWNER_ONLY = "Only the owner's own signed-in or paired devices can change this PC's PCs, from this app's own page.";
 const MOVE_OWNER_ONLY = "Only the owner, from a device signed in or paired to drive this PC, can move another PC";
 const MOVE_FROM_PAGE = "A move must come from this app's own page";
@@ -594,6 +596,7 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       // this server alone after a card (agent-tools/drivers/remote.ts), and never passed on for a device
       if (path === "fap") {
         const text = await request.text();
+        if (text.length > FAP_CALL_MAX) return fail("too_large", "A FAP call is at most 256 KiB.", 413);
         let call: unknown = null;
         try { call = JSON.parse(text); } catch { /* answered below as not a call */ }
         if (!isJsonObject(call) || "caller" in call) return fail("bad_request", "A device calls FAP on another PC as itself.", 400);

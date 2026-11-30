@@ -35,8 +35,7 @@ export const hcFapCore: FapCore = {
     const again = () => { close?.(); close = null; if (!stopped && !timer) timer = setTimeout(() => { timer = null; open(); }, REOPEN_MS); };
     const open = () => {
       openEventStream(coreConnection(), {
-        // another machine's terminals are known here by its name (`lab/t3`), as hc lists them
-        event: event => { if (event.terminal) listener(event.machine ? `${event.machine}/${event.terminal}` : event.terminal); },
+        event: event => { if (event.terminal && !event.machine) listener(event.terminal); },
         resync: () => { listener(null); again(); },
         tooLong: again,
       }).then(({ channel }) => { if (stopped) void channel.close(); else close = () => void channel.close(); }, again);
