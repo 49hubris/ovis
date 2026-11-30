@@ -48,9 +48,10 @@ function within(promise: Promise<unknown>, ms: number, signal: AbortSignal): Pro
     promise.then(stop, stop);
   });
 }
-/** how a card names the run that asks: its harness, and the child it is when it is one */
+/** how a card and Settings name the run that asks: its harness and pane, or the child it is */
 function callerName(run: Run, row: ToolChild | undefined): string {
-  const who = run.harness === PANE_RUN ? "the agent in this pane" : row ? `${run.harness} (child ${row.terminal})` : run.harness;
+  // named by its pane, as Settings lists it away from that pane
+  const who = run.harness === PANE_RUN ? `the agent in pane ${run.self}` : row ? `${run.harness} (child ${row.terminal})` : `${run.harness} in pane ${run.self}`;
   return run.started_by === null ? who : `${who}, started by another agent`;
 }
 
