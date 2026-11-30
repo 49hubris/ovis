@@ -187,6 +187,9 @@ export interface TerminalMountDeps {
   wheelStateRef: RefObject<{ speed: number; omoQuestion: boolean; }>;
 }
 
+/** Hangul jamo and syllables, as a Korean keyboard types them */
+const HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/u;
+
 export function useTerminalMount(deps: TerminalMountDeps): void {
   const roster = useContext(MachineRosterContext);
   const { setTerminalHistory, typeAheadRef, activeRef, agentRef, barKeyRef, baseFontRef, pinchingRef, cachedRef, watchedRef, cachedReleaseRef, cancelLeaveRef, cancelTouchRef, chatMountedRef, chatOutputRef, chatViewRef, clearModifiers, clipboardTimerRef, coarseRef, commitPendingText, composingRef, compositionCommitPendingRef, consumeModifiers, deferAttachRef, draftHeldForRef, draftPaneRef, endedRef, findOpenRef, fitRef, fittedRef, fixedGridRef, followCursorRef, followRef, frameGateRef, heldRef, hostRef, hyperlinksRef, keyboardHoldsRef, keyboardToggleFocusRef, leaveRef, lineScroll, machineId, machineSessions, mirroredRef, mirrorWrapRef, modifiersRef, modifyOtherKeysRef, noteClipboard, observeRef, onChatSuggestion, onInputRowFrameRef, onRoleAckRef, onServerMessageRef, openFileRef, openWebRef, reuseExternalLinkTabRef, osc52AllowedRef, codexDragRef, outputTargetRef, colors, paneRef, pendingEpochRef, pendingScopeRef, pendingSubmissionsRef, pinchBadgeRef, pinchStatusRef, presentationRef, presentedRef, reassertIfStaleRef, reattachRef, redrawGreeting, releaseAwayRef, idleReleaseRef, setIdleView, releaseRef, releasedRef, retireOutputRef, secretRef, sessionRef, setChatInvalidation, setChatRefresh, setChatSent, setComposing, setConnected, setConnectedBefore, setConversationPushes, setDraft, setEnded, setHeld, setInputError, setInputReady, setObserving, setOutputError, setOutputReady, setParsedTarget, setReleased, setSecret, setSelectionQuote, setTerminal, setUnsupported, setViewHeld, setWatching, sharedGridRef, shortcutSettings, shownRef, coveredRef, sizesPty, socketRef, stackRef, stalledRef, stopKeyRef, submitRetention, t, tRef, termRef, terminalFontSize, updateSettings, uploadFileRef, attachFilesRef, watchingRef, wheelStateRef } = deps;
@@ -1777,6 +1780,14 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         // and a press or key here makes this half the active one before anything is typed
         if (followRef.current) return;
         if (keyboardToggleFocusRef.current && (data === "\x1b[I" || data === "\x1b[O")) return;
+        // A Korean keyboard's letter under the key bar's Ctrl or Alt names no key (a multi-tap layout starts other
+        // letters with the same jamo): nothing is sent for it, the modifier stays, and the person is told how to
+        // send the chord instead
+        if (!automatic && !pasting && coarseRef.current && (modifiersRef.current.ctrl || modifiersRef.current.alt) && HANGUL.test(data)) {
+          const t = tRef.current;
+          setInputError(t("For Ctrl or Alt keys, switch to the English keyboard or use the key bar's ^C."));
+          return;
+        }
         const barKey = barKeyRef.current;
         barKeyRef.current = null;
         // the Stop's mark is for its Escape: text xterm flushes ahead of it (a pending commit) is not the Stop's

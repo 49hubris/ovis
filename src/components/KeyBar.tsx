@@ -60,6 +60,8 @@ export interface KeyBarProps {
   lineSwitch?: boolean;
   /** the pane is the one in front: a panel of a pane switched away from closes, so it cannot send there */
   active?: boolean;
+  /** the top of the panel open over the bar (the arrow pad, Quick replies, History), null with none: the grid keeps its cursor's row above it */
+  onPanelTop?: (top: number | null) => void;
 }
 
 const HapticsContext = createContext(false);
@@ -291,12 +293,13 @@ export const KEY_SPOKEN_NAMES: ReadonlyArray<{ key: string; label: string }> = [
 const PANEL_GAP_PX = 8;
 
 /**
- * A panel the bar's Arrow pad or Quick replies key opens over the bar, beside that key. It sits in
+ * A panel the bar's Arrow pad or Quick replies key opens over the bar, beside that key (the arrow pad at the
+ * right edge, where it covers the least of a menu or prompt read from the left). It sits in
  * document.body, fixed, because the bar's row scrolls
  * and would clip it. A press anywhere outside it or its key, or Escape, closes it; its own keys keep
  * the focus where it is, as the bar's do, so the keyboard stays as it was.
  */
-function KeyPanel({ bar, anchorKey, label, className, onClose, children }: { bar: HTMLElement; anchorKey: string; label: string; className: string; onClose: () => void; children: ReactNode }) {
+function KeyPanel({ bar, anchorKey, label, className, dock, onTop, onClose, children }: { bar: HTMLElement; anchorKey: string; label: string; className: string; dock?: "right"; onTop?: (top: number | null) => void; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
   const anchor = useCallback(() => bar.querySelector<HTMLElement>(`[data-key="${anchorKey}"]`), [bar, anchorKey]);
@@ -308,8 +311,11 @@ function KeyPanel({ bar, anchorKey, label, className, onClose, children }: { bar
       const barBox = bar.getBoundingClientRect();
       const keyBox = key?.getBoundingClientRect() ?? barBox;
       const width = panel.offsetWidth;
-      const left = Math.max(PANEL_GAP_PX, Math.min(keyBox.left + keyBox.width / 2 - width / 2, window.innerWidth - width - PANEL_GAP_PX));
-      setPlace({ left, top: Math.max(PANEL_GAP_PX, barBox.top - panel.offsetHeight - PANEL_GAP_PX) });
+      const right = window.innerWidth - width - PANEL_GAP_PX;
+      const left = dock === "right" ? Math.max(PANEL_GAP_PX, right) : Math.max(PANEL_GAP_PX, Math.min(keyBox.left + keyBox.width / 2 - width / 2, right));
+      const top = Math.max(PANEL_GAP_PX, barBox.top - panel.offsetHeight - PANEL_GAP_PX);
+      setPlace({ left, top });
+      onTop?.(top);
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -321,8 +327,9 @@ function KeyPanel({ bar, anchorKey, label, className, onClose, children }: { bar
       observer.disconnect();
       window.removeEventListener("resize", measure);
       window.visualViewport?.removeEventListener("resize", measure);
+      onTop?.(null);
     };
-  }, [anchor, bar]);
+  }, [anchor, bar, dock, onTop]);
   // opened from a keyboard (its launcher had the focus), the panel takes the focus, and gives it back
   useEffect(() => {
     const launcher = anchor();
@@ -365,7 +372,7 @@ function KeyPanel({ bar, anchorKey, label, className, onClose, children }: { bar
  * them. Hence role="group", not toolbar: a toolbar promises arrow-key navigation between items,
  * which these skip.
  */
-export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onToggleModifier, items, directTyping, onToggleDirect, directDisabled, onPaste, pasteDisabled, note, onNoteDismiss, onToggleKeyboard, keyboardOwner = "", keyboardDisabled, keyboardRefused, onAttach, disabled, holdScope, replies = [], onReply, history = [], onRecall, onClearHistory, onText, haptics = false, floating = false, mic, lineSwitch = true, active = true }: KeyBarProps) {
+export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onToggleModifier, items, directTyping, onToggleDirect, directDisabled, onPaste, pasteDisabled, note, onNoteDismiss, onToggleKeyboard, keyboardOwner = "", keyboardDisabled, keyboardRefused, onAttach, disabled, holdScope, replies = [], onReply, history = [], onRecall, onClearHistory, onText, haptics = false, floating = false, mic, lineSwitch = true, active = true, onPanelTop }: KeyBarProps) {
   const t = useT();
   const [panel, setPanel] = useState<KeyBarPanel | null>(null);
   const closePanel = useCallback(() => setPanel(null), []);
@@ -514,7 +521,7 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
   return (
     <HapticsContext.Provider value={haptics}>
     <div className={`key-bar${floating ? " is-floating" : ""}`} ref={barRef} role="group" aria-label={t("Terminal keys")}>
-      {panelShown && bar !== null && panel === "arrows" && <KeyPanel bar={bar} anchorKey="panel:arrows" label={t("Arrow pad")} className="key-panel-arrows" onClose={closePanel}>
+      {panelShown && bar !== null && panel === "arrows" && <KeyPanel bar={bar} anchorKey="panel:arrows" label={t("Arrow pad")} className="key-panel-arrows" dock="right" onTop={onPanelTop} onClose={closePanel}>
         {padKey({ type: "key", key: "Backspace" }, t("Backspace"), <Delete aria-hidden="true" />)}
         {padKey({ type: "key", key: "ArrowUp" }, t("Up"), <Chevron direction="up" />)}
         {padKey(CLEAR_LINE_KEY, t("Clear line"), <Eraser aria-hidden="true" />)}
@@ -524,13 +531,13 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
         {padKey({ type: "key", key: "ctrl-c" }, t("Control C"), "^C")}
         {padKey({ type: "key", key: "ArrowDown" }, t("Down"), <Chevron direction="down" />)}
       </KeyPanel>}
-      {panelShown && bar !== null && panel === "replies" && <KeyPanel bar={bar} anchorKey="panel:replies" label={t("Quick replies")} className="key-panel-replies" onClose={closePanel}>
+      {panelShown && bar !== null && panel === "replies" && <KeyPanel bar={bar} anchorKey="panel:replies" label={t("Quick replies")} className="key-panel-replies" onTop={onPanelTop} onClose={closePanel}>
         {replies.length === 0 || onReply === undefined
           ? <p className="key-panel-empty">{t("No quick replies yet. Add them in Settings, under Chat.")}</p>
           : replies.map((reply, index) => <Key key={`reply:${index}`} disabled={disabled} command dataKey={`reply:${index}`} label={t("Send {reply}", { reply })}
             onPress={() => { setPanel(null); onReply(reply); }}>{reply}</Key>)}
       </KeyPanel>}
-      {panelShown && bar !== null && panel === "history" && <KeyPanel bar={bar} anchorKey="panel:history" label={t("History")} className="key-panel-history" onClose={closePanel}>
+      {panelShown && bar !== null && panel === "history" && <KeyPanel bar={bar} anchorKey="panel:history" label={t("History")} className="key-panel-history" onTop={onPanelTop} onClose={closePanel}>
         {history.length === 0 || onRecall === undefined
           ? <p className="key-panel-empty">{t("Nothing sent from this device yet. Lines you send to this PC's terminals show here.")}</p>
           : <>
