@@ -63,10 +63,12 @@ export function editKeyBar(state: KeyBarEditState, edit: KeyBarEdit): KeyBarEdit
     case "place": {
       const placedId = keyBarItemId(edit.item);
       const others = items.filter((item) => keyBarItemId(item) !== placedId);
-      if (others.length === items.length && items.length >= KEY_BAR_ITEMS_MAX) return state;
+      const moving = others.length !== items.length;
+      if (!moving && items.length >= KEY_BAR_ITEMS_MAX) return state;
       const slot = Math.max(0, Math.min(edit.slot, others.length));
       const placed = [...others.slice(0, slot), items.find((item) => keyBarItemId(item) === placedId) ?? edit.item, ...others.slice(slot)];
-      const own = withOwn(state.keyBarOwnKeys, [edit.item]);
+      // a key new to the bar is kept in My keys; a move changes the bar's order and nothing of My keys
+      const own = moving ? state.keyBarOwnKeys : withOwn(state.keyBarOwnKeys, [edit.item]);
       if (sameOrder(placed, items) && own === state.keyBarOwnKeys) return state;
       return { ...state, keyBarItems: placed, keyBarOwnKeys: own };
     }

@@ -9,7 +9,7 @@ import { watchKeyDrag } from "../lib/keyBarDrag.ts";
 import { carryKey, putCarriedKeyDown, trackCarriedKey, type CarriedKey } from "../lib/keyBarDrop.ts";
 import { editKeyBar, KEY_BAR_OWN_MAX, KEY_PALETTE_BASIC, KEY_PALETTE_FUNCTION, ownKeys, pushUndo, sameKeyBarState, type KeyBarEdit, type KeyBarEditState, type KeyBarUndoStep } from "../lib/keyBarEdit.ts";
 import { NO_STICKY_MODIFIERS } from "../lib/keys.ts";
-import { KEY_BAR_OWN_STORAGE_KEY, KEY_BAR_STORAGE_KEY, loadSettings, useSettings, wantsVoiceInput } from "../lib/settings.ts";
+import { loadSettings, useSettings, wantsVoiceInput } from "../lib/settings.ts";
 import { SETTINGS_STORAGE_KEY } from "../lib/themeBoot.ts";
 import { useT } from "../lib/i18n.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
@@ -19,9 +19,29 @@ import { KeyBarPalette, keyBarKeyName } from "./KeyBarPalette.tsx";
 /** what the bar draws in its row beside the keys: the Input line switch, Paste and Attach */
 const FIXED_KEYS = new Set(["direct", "paste", "attach"]);
 
+const MODIFIER_KEY = { ctrl: "Control", alt: "Alt", shift: "Shift" } as const;
+/** the `data-key` KeyBar gives an item's button: a button of the bar the editor draws is told from the others by it, not by its place */
+function barDataKey(item: KeyBarItem): string {
+  if (item.type === "modifier") return MODIFIER_KEY[item.modifier];
+  if (item.type === "key" && item.modifiers === undefined && item.label === undefined) return item.key;
+  return keyBarItemId(item);
+}
+
 const nothing = (): void => {};
 const noAttach = (): null => null;
 const stateOf = ({ keyBarItems, keyBarCustomItems, keyBarOwnKeys }: KeyBarEditState): KeyBarEditState => ({ keyBarItems, keyBarCustomItems, keyBarOwnKeys });
+/**
+ * The bar as storage holds it now: another tab's save is in it even before this tab has heard of it,
+ * so an edit is made on that bar and never over it. Where storage keeps nothing (private mode), the
+ * bar this tab holds.
+ */
+function storedState(held: KeyBarEditState): KeyBarEditState {
+  try {
+    return window.localStorage.getItem(SETTINGS_STORAGE_KEY) === null ? stateOf(held) : stateOf(loadSettings());
+  } catch {
+    return stateOf(held);
+  }
+}
 
 /**
  * The key bar editor: the palette of keys over a phone's lower end that draws the real bar, where
@@ -50,51 +70,57 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
   const showNext = useRef<string | null>(null);
   const hintId = useId();
 
+  // the bar as this editor last knew it: what it opened on, then each change it made itself
+  const known = useRef(stateOf(settings));
   const apply = (edit: KeyBarEdit): boolean => {
-    const before = stateOf(own());
+    const before = storedState(own());
     const after = editKeyBar(before, edit);
     setNote(null);
     if (after === before) return false;
     update(after);
     // as it was saved, which is what a later Undo compares the bar with
-    const step = { before, after: stateOf(own()) };
+    known.current = stateOf(own());
+    const step = { before, after: known.current };
     setUndo((stack) => pushUndo(stack, step));
     return true;
   };
   const place = (item: KeyBarItem, slot: number): boolean => {
     const placed = apply({ type: "place", item, slot });
+    const bar = own().keyBarItems;
     if (placed) showNext.current = keyBarItemId(item);
-    else if (!onBar.has(keyBarItemId(item)) && full) setNote(t("The key bar is full."));
+    else if (bar.length >= KEY_BAR_ITEMS_MAX && !bar.some((held) => keyBarItemId(held) === keyBarItemId(item))) setNote(t("The key bar is full."));
     return placed;
   };
-  // Undo takes back the editor's own last change only: once the bar is no longer as that change
-  // left it (another tab's edit, a layout chosen elsewhere), there is nothing of it to take back.
-  const lastStep = undo.at(-1);
-  const undoable = lastStep !== undefined && sameKeyBarState(stateOf(settings), lastStep.after);
+  // Undo takes back the editor's own changes only. A change of the bar from anywhere else (another
+  // tab's edit, a layout chosen elsewhere) ends what can be undone, even when the bar later reads
+  // the same again: the steps kept were made on a bar that is no longer this one.
+  useEffect(() => {
+    if (sameKeyBarState(stateOf(settings), known.current)) return;
+    known.current = stateOf(settings);
+    setUndo([]);
+  }, [settings.keyBarItems, settings.keyBarCustomItems, settings.keyBarOwnKeys]);
   const undoLast = (): void => {
-    if (!undoable) return;
-    setUndo(undo.slice(0, -1));
+    const last = undo.at(-1);
+    if (last === undefined) return;
     setNote(null);
-    update(lastStep.before);
+    // another tab's save this one has not heard of yet is checked for too
+    if (!sameKeyBarState(storedState(own()), last.after)) {
+      setUndo([]);
+      return;
+    }
+    setUndo(undo.slice(0, -1));
+    update(last.before);
+    known.current = stateOf(own());
   };
   const remove = (id: string): void => {
-    const at = items.findIndex((item) => keyBarItemId(item) === id);
-    const neighbour = items[at + 1] ?? items[at - 1];
+    const bar = own().keyBarItems;
+    const at = bar.findIndex((item) => keyBarItemId(item) === id);
+    const neighbour = bar[at + 1] ?? bar[at - 1];
     // the focus follows to the key beside it, or to Undo when the bar is left empty
     if (apply({ type: "remove", id })) focusNext.current = neighbour === undefined ? "" : keyBarItemId(neighbour);
   };
 
-  // Another tab's change of the bar is taken up at once, so an edit or Undo here is never made on a
-  // bar that tab has since changed.
-  useEffect(() => {
-    const onStorage = (event: StorageEvent): void => {
-      if (event.storageArea !== window.localStorage || (event.key !== null && event.key !== KEY_BAR_STORAGE_KEY && event.key !== KEY_BAR_OWN_STORAGE_KEY && event.key !== SETTINGS_STORAGE_KEY)) return;
-      const stored = stateOf(loadSettings());
-      if (!sameKeyBarState(stored, stateOf(own()))) update(stored);
-    };
-    window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
-  }, [own, update]);
+
 
   const barKeys = (): HTMLElement[] => {
     const row = phoneRef.current?.querySelector(".key-bar-row");
@@ -104,27 +130,35 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
   const pickedIndex = picked === null ? -1 : items.findIndex((item) => keyBarItemId(item) === picked);
   const pickedItem = pickedIndex < 0 ? null : items[pickedIndex]!;
 
+  const notes = { pinned: t("The mic and the keyboard key stay at the right end."), fixed: t("This button keeps its own place on the bar.") };
+  // What the listeners below call, as of the last commit. None of it holds the bar: each reads the
+  // bar as it is when called (`own`), since React gives a moved key its focus back before any effect
+  // of the commit that moved it has run.
+  const live = useRef({ apply, place, remove, notes });
+  useLayoutEffect(() => { live.current = { apply, place, remove, notes }; });
+
   // The bar's keys are tab stops of the real bar's own making: here one of them is the stop, the
   // arrow keys walk the rest, and the picked one is marked. Its buttons are KeyBar's, so both are
   // set on them after each render.
   useLayoutEffect(() => {
     const keys = barKeys();
-    const stop = Math.max(0, pickedIndex);
-    keys.forEach((key, index) => {
-      key.tabIndex = index === stop ? 0 : -1;
-      key.classList.toggle("is-picked", index === pickedIndex);
-    });
+    const at = (id: string | null): HTMLElement | undefined => {
+      const item = items.find((candidate) => keyBarItemId(candidate) === id);
+      return item === undefined ? undefined : keys.find((key) => key.dataset["key"] === barDataKey(item));
+    };
+    const pickedKey = at(picked);
+    const stop = pickedKey ?? keys[0];
+    for (const key of keys) {
+      key.tabIndex = key === stop ? 0 : -1;
+      key.classList.toggle("is-picked", key === pickedKey);
+    }
     for (const fixed of phoneRef.current?.querySelectorAll<HTMLElement>(".key-bar button") ?? []) if (!keys.includes(fixed)) fixed.tabIndex = -1;
-    const at = (id: string | null): HTMLElement | undefined => id === null ? undefined : keys[items.findIndex((item) => keyBarItemId(item) === id)];
     at(showNext.current)?.scrollIntoView({ block: "nearest", inline: "nearest" });
     showNext.current = null;
     if (focusNext.current !== null) (at(focusNext.current) ?? undoRef.current)?.focus();
     focusNext.current = null;
   });
 
-  const notes = { pinned: t("The mic and the keyboard key stay at the right end."), fixed: t("This button keeps its own place on the bar.") };
-  const live = useRef({ items, apply, place, remove, notes });
-  live.current = { items, apply, place, remove, notes };
 
   useEffect(() => {
     const root = rootRef.current;
@@ -134,16 +168,18 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
       const state = own();
       return [...state.keyBarItems, ...ownKeys(state), ...KEY_PALETTE_BASIC, ...KEY_PALETTE_FUNCTION].find((item) => keyBarItemId(item) === id);
     };
-    // The row's buttons are the bar's keys in order, one each. Were the bar ever to draw them
-    // otherwise, no button is taken for a key rather than a wrong one.
-    const barItemAt = (target: Element): { key: HTMLElement; index: number; item: KeyBarItem } | null => {
+    const barItemAt = (target: Element): { key: HTMLElement; item: KeyBarItem } | null => {
       const key = target.closest<HTMLElement>(".key-bar-row > .key");
-      const keys = barKeys();
-      const index = key === null || keys.length !== live.current.items.length ? -1 : keys.indexOf(key);
-      const item = live.current.items[index];
-      return key === null || item === undefined ? null : { key, index, item };
+      const item = key === null ? undefined : own().keyBarItems.find((candidate) => barDataKey(candidate) === key.dataset["key"]);
+      return key === null || item === undefined ? null : { key, item };
+    };
+    const barKeyOf = (id: string): HTMLElement | null => {
+      const item = own().keyBarItems.find((candidate) => keyBarItemId(candidate) === id);
+      return item === undefined ? null : barKeys().find((key) => key.dataset["key"] === barDataKey(item)) ?? null;
     };
     let carried: CarriedKey | null = null;
+    const order = (): string => own().keyBarItems.map(keyBarItemId).join("\n");
+    let liftedOver = "";
     const track = (x: number, y: number, scroll: boolean): number | null => {
       const row = phone.querySelector<HTMLElement>(".key-bar-row");
       const bar = phone.querySelector(".key-bar");
@@ -171,9 +207,9 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
       onLift: ({ id, element }, x) => {
         const row = phone.querySelector<HTMLElement>(".key-bar-row");
         if (row === null) return;
-        const keys = barKeys();
-        const source = keys[live.current.items.findIndex((item) => keyBarItemId(item) === id)] ?? null;
-        carried = carryKey(row, keys, source, element, x);
+        const source = barKeyOf(id);
+        carried = carryKey(row, barKeys(), source, element, x);
+        liftedOver = order();
         root.dataset["dragging"] = "";
         setPicked(null);
         setNote(null);
@@ -185,7 +221,8 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
         const wasOnBar = carried?.source != null;
         settle();
         const item = itemOf(id);
-        if (item === undefined) return;
+        // a bar another tab rearranged while the key was up is not the bar the slot was shown on
+        if (item === undefined || order() !== liftedOver) return;
         if (slot !== null) live.current.place(item, slot);
         else if (wasOnBar) live.current.apply({ type: "remove", id });
       },
@@ -220,7 +257,10 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
       const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
       if (step !== 0 && event.shiftKey) {
         if (live.current.apply({ type: "shift", id, by: step })) focusNext.current = id;
-      } else if (step !== 0) barKeys()[barItem.index + step]?.focus();
+      } else if (step !== 0) {
+        const keys = barKeys();
+        keys[keys.indexOf(barItem.key) + step]?.focus();
+      }
       else if (event.key === "Delete" || event.key === "Backspace") live.current.remove(id);
       else return;
       event.preventDefault();
@@ -263,7 +303,7 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
             {tool(t("Remove {name}", { name: pickedName }), Trash2, false, () => remove(picked!))}
           </>}
           <span className="key-bar-editor-tools-rule" aria-hidden="true" />
-          {tool(t("Undo"), Undo2, !undoable, undoLast, undoRef)}
+          {tool(t("Undo"), Undo2, undo.length === 0, undoLast, undoRef)}
           {tool(t("Restore defaults"), RotateCcw, layout === "full", () => apply({ type: "reset" }))}
         </div>
         <div className="key-bar-editor-phone" ref={phoneRef} role="group" aria-label={t("Key bar preview")} aria-describedby={hintId}>

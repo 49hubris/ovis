@@ -5361,10 +5361,11 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   No drag is required. The palette's taps add and remove; a picked key gets **Move left**, **Move
   right** and **Remove** beside its cap and place (`^C · 3/12`); with a keyboard the bar is one
   tab stop, where the arrow keys choose a key, Shift with an arrow moves it and Delete takes it
-  off. **Undo** steps back through the visit's changes (20 at most), each only while the bar is
-  still as that change left it: another tab's change of the bar is taken up at once and is never
-  undone from here. **Restore defaults** returns the All keys row, keeping the bar that was there
-  as the Custom one.
+  off. **Undo** steps back through the visit's own changes (20 at most). A tab still open draws
+  the bar another tab arranged (the settings provider takes the key bar's storage changes up
+  without saving them), an edit here is made on the bar storage holds, and a change of the bar
+  from anywhere else ends what Undo can take back. **Restore defaults** returns the All keys row,
+  keeping the bar that was there as the Custom one.
   None of the coding-agent apps this file compares against has a key bar to arrange, so the
   gesture is the phone's own: a home screen's hold, drag and drop into the dock, under a palette
   of what can be added, as a system's customize-toolbar sheet lays it out.

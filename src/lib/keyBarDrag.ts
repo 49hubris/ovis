@@ -35,13 +35,13 @@ type Contact = { pointer: number } | { touch: number };
 export function watchKeyDrag(root: HTMLElement, handlers: KeyDragHandlers): () => void {
   let press: { key: LiftableKey; contact: Contact; x: number; y: number; timer: number } | null = null;
   let lift: { key: LiftableKey; contact: Contact; ghost: HTMLElement; x: number; y: number; grabX: number; grabY: number; frame: number } | null = null;
-  // the mouse whose lift Escape put back is still down: its release is no click either
-  let spent: number | null = null;
+  // the pointer or finger whose lift was put back (Escape, a second finger) is still down: its release is no tap either
+  let spent: Contact | null = null;
   let swallowClick = false;
 
-  const byPointer = (contact: Contact | undefined, id: number): boolean => contact !== undefined && "pointer" in contact && contact.pointer === id;
-  const ownTouch = (contact: Contact | undefined, touches: TouchList): Touch | undefined =>
-    contact !== undefined && "touch" in contact ? Array.from(touches).find((touch) => touch.identifier === contact.touch) : undefined;
+  const byPointer = (contact: Contact | null | undefined, id: number): boolean => contact != null && "pointer" in contact && contact.pointer === id;
+  const ownTouch = (contact: Contact | null | undefined, touches: TouchList): Touch | undefined =>
+    contact != null && "touch" in contact ? Array.from(touches).find((touch) => touch.identifier === contact.touch) : undefined;
 
   const clearPress = (): void => {
     if (press !== null) window.clearTimeout(press.timer);
@@ -92,7 +92,7 @@ export function watchKeyDrag(root: HTMLElement, handlers: KeyDragHandlers): () =
 
   const cancel = (): void => {
     clearPress();
-    if (lift !== null && "pointer" in lift.contact) spent = lift.contact.pointer;
+    if (lift !== null) spent = lift.contact;
     if (putDown() !== null) handlers.onCancel();
   };
 
@@ -118,7 +118,7 @@ export function watchKeyDrag(root: HTMLElement, handlers: KeyDragHandlers): () =
   };
   const onPointerUp = (event: PointerEvent): void => {
     if (byPointer(press?.contact, event.pointerId)) clearPress();
-    if (spent === event.pointerId) {
+    if (byPointer(spent, event.pointerId)) {
       spent = null;
       swallowNextClick();
     }
@@ -139,6 +139,7 @@ export function watchKeyDrag(root: HTMLElement, handlers: KeyDragHandlers): () =
       return;
     }
     clearPress();
+    spent = null;
     const key = event.target instanceof Element ? handlers.keyAt(event.target) : null;
     if (key === null) return;
     press = { key, contact: { touch: touch.identifier }, x: touch.clientX, y: touch.clientY, timer: window.setTimeout(() => {
@@ -159,11 +160,14 @@ export function watchKeyDrag(root: HTMLElement, handlers: KeyDragHandlers): () =
   };
   const onTouchEnd = (event: TouchEvent): void => {
     if (ownTouch(press?.contact, event.changedTouches) !== undefined) clearPress();
-    if (lift === null || ownTouch(lift.contact, event.changedTouches) === undefined) return;
-    // the click a lifted finger would make is not a tap on the key under it
+    const putBack = ownTouch(spent, event.changedTouches) !== undefined;
+    if (putBack) spent = null;
+    const carrying = lift !== null && ownTouch(lift.contact, event.changedTouches) !== undefined;
+    if (!putBack && !carrying) return;
+    // the click a finger that lifted a key would make is not a tap on the key under it
     if (event.cancelable) event.preventDefault();
     event.stopImmediatePropagation();
-    drop(lift.x, lift.y);
+    if (carrying) drop(lift!.x, lift!.y);
   };
   const onTouchCancel = (event: TouchEvent): void => {
     if (ownTouch(press?.contact, event.changedTouches) !== undefined) clearPress();

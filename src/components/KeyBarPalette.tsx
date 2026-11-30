@@ -37,7 +37,7 @@ interface KeyBarPaletteProps {
   onForget: (id: string) => void;
   /** a key made in the New key form: false when the bar could not take it */
   onCreate: (item: KeyBarItem) => boolean;
-  /** false once My keys is full: New key then makes none, and says so through `onCreateRefused` */
+  /** false once My keys is full: New key then makes none and says so through `onCreateRefused`; a form already open keeps what was typed */
   canCreate: boolean;
   onCreateRefused: () => void;
   children?: ReactNode;
@@ -73,9 +73,12 @@ export function KeyBarPalette({ onBar, mine, full, carried, onToggle, onForget, 
             <button type="button" className="key-bar-editor-forget" aria-label={forget} title={forget} onClick={() => onForget(keyBarItemId(item))}><X aria-hidden="true" /></button>
           </span>;
         })}
-        <button type="button" className="key key-bar-editor-new" aria-expanded={formOpen && canCreate} aria-disabled={!canCreate || undefined} onClick={() => { if (canCreate) setFormOpen((open) => !open); else onCreateRefused(); }}><Plus aria-hidden="true" />{t("New key")}</button>
+        <button type="button" className="key key-bar-editor-new" aria-expanded={formOpen} aria-disabled={!canCreate && !formOpen ? true : undefined} onClick={() => { if (canCreate || formOpen) setFormOpen((open) => !open); else onCreateRefused(); }}><Plus aria-hidden="true" />{t("New key")}</button>
       </>)}
-      {formOpen && canCreate && <KeyBarNewKey taken={new Set([...onBar, ...mine.map(keyBarItemId)])} onAdd={(item) => { if (onCreate(item)) setFormOpen(false); }} />}
+      {formOpen && <KeyBarNewKey taken={new Set([...onBar, ...mine.map(keyBarItemId)])} onAdd={(item) => {
+        if (!canCreate) onCreateRefused();
+        else if (onCreate(item)) setFormOpen(false);
+      }} />}
       {children}
     </div>
   );
