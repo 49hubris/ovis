@@ -386,20 +386,22 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-demo-", afterTransport: `\n  
     await checkDragging(page);
 
     // a Custom bar is drawn in the style its two chips choose, in the editor and in the terminal alike
+    const atScreenBottom = (): Promise<boolean[]> => page.locator(".key-bar").evaluateAll((bars) => bars.map((bar) => bar.classList.contains("is-at-screen-bottom")));
+    const placed = await atScreenBottom();
     let styled = await openSettings(page);
     await styled.locator('.key-bar-editor-style[data-style="lean"]').tap();
     await styled.locator(".key-bar-editor-phone .key-bar.is-floating").waitFor();
     await closeSettings(page, styled);
     const terminalBars = (): Promise<boolean[]> => page.locator(".key-bar").evaluateAll((bars) => bars.map((bar) => bar.classList.contains("is-floating")));
-    const fixed = (key: string): boolean => key === "direct" || key === "paste" || key === "keyboard";
     assert.deepEqual(await terminalBars(), [true], "the terminal draws a Custom bar in Lean's style as the rounded floating row");
-    assert.deepEqual((await keysOf(page)).filter((key) => !fixed(key)), MIGRATED_ITEMS, "the style changes how the bar is drawn, and neither its keys nor their order");
-    assert.deepEqual((await keysOf(page)).filter(fixed).sort(), ["direct", "keyboard", "paste"], "a floating Custom bar keeps its Input line switch, Paste and the keyboard control");
+    assert.deepEqual(await keysOf(page), MIGRATED_KEYS, "the style changes how the bar is drawn, and neither its keys nor their order: Paste stays beside the Input line switch, where its note shows");
     styled = await openSettings(page);
     await styled.locator('.key-bar-editor-style[data-style="full"]').tap();
     await styled.locator(".key-bar-editor-phone .key-bar:not(.is-floating)").waitFor();
     await closeSettings(page, styled);
     assert.deepEqual(await terminalBars(), [false], "Basic's style puts the bar back across the screen");
+    assert.deepEqual(placed, [true], "the terminal's bar sits at the screen's bottom here, with the room that takes");
+    assert.deepEqual(await atScreenBottom(), placed, "a bar that stops floating has that room again without a resize");
     assert.deepEqual(await keysOf(page), MIGRATED_KEYS);
     console.log("PASS a Custom bar floats as Lean's does when its style says so, in the editor and in the terminal, and goes back with Basic's");
 

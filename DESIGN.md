@@ -6045,7 +6045,9 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   bar across the screen). The choice is `keyBarCustomStyle` (this device only, `ovis:key-bar-
   custom-style`, Basic until chosen) and `keyBarFloats` reads it for the terminal, the editor and
   the Terminal page's preview alike. A bar edited out of Lean or Basic starts in that layout's
-  style, so an edit never changes how the bar looks.
+  style, so an edit never changes how the bar looks. A floating Custom bar keeps Paste beside its
+  Input line switch at the row's start (Lean, which has no switch there, keeps Paste at its end),
+  so Paste's note shows where the tap was.
 - Settings → Terminal → **Key bar layout** offers three cards, each with its keys drawn as tiny
   caps: **Lean**, **Basic** (the default row
   above, still the default) and **Custom** (whatever the editor holds; any edit there makes the bar
