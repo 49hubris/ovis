@@ -71,6 +71,8 @@ export interface Settings {
   keyBarItems: KeyBarItem[];
   /** the custom bar kept aside while a fixed layout (Lean, All keys) is chosen; Custom brings it back */
   keyBarCustomItems: KeyBarItem[] | null;
+  /** the keys the person made in the key bar editor (text keys, sequences, combinations): kept when one leaves the bar */
+  keyBarOwnKeys: KeyBarItem[];
   shortcutOverrides: ShortcutOverrides;
   /** herdr's prefix, then a key its config.toml binds, runs the app's action for it (lib/herdrKeys.ts); off until chosen,
    *  since the prefix (Ctrl+B by default) then no longer reaches the pane */
@@ -241,7 +243,7 @@ export type DiffStyle = (typeof DIFF_STYLES)[number];
 /** Raw custom text, key combinations and account keys are never copied. Requiring every other
  * Settings field in the projection makes a new field require an explicit collection decision. */
 type TelemetrySourceSettings = Omit<Settings,
-  "keyBarExtras" | "keyBarItems" | "keyBarCustomItems" | "shortcutOverrides" | "herdrPrefixKeys" | "terminalFontFamily" | "chatFontFamily" | "uiFontFamily"
+  "keyBarExtras" | "keyBarItems" | "keyBarCustomItems" | "keyBarOwnKeys" | "shortcutOverrides" | "herdrPrefixKeys" | "terminalFontFamily" | "chatFontFamily" | "uiFontFamily"
   | "quickReplies" | "agentLocks" | "lockedAgents" | "opencodeParentEnds" | "ompHeldFiles" | "restoreReplacedServer" | "agentNamedGroups" | "agentGroupNames" | "agentGroupOf" | "usageOrder" | "usageHidden" | "fileOpen" | "filesPanel" | "webLinks" | "reuseExternalLinkTab" | "builtInBrowser" | "browserBlockedSites" | "claudeLaunchMode" | "codexLaunchMode"
   | "claudeLaunchModel" | "claudeLaunchEffort" | "codexLaunchModel" | "codexLaunchEffort" | "agentBrowserTools"
   | "agentHarnessTool" | "piApprovals" | "agentPermissions" | "agentModels"
@@ -317,7 +319,7 @@ export const SETTING_SCOPE = {
   agentMarks: "shared", agentLocks: "shared", lockedAgents: "shared", opencodeParentEnds: "shared", ompHeldFiles: "shared", restoreReplacedServer: "shared", agentNamedGroups: "shared", agentGroupNames: "shared", agentGroupOf: "shared", autoSendQueued: "shared", autoTabNames: "shared", showThinking: "shared", quickReplies: "shared", builtInBrowser: "shared", browserBlockedSites: "shared",
   showQuickReplies: "shared", showUsage: "shared", usageCount: "shared",
   usageGlance: "shared", usageOrder: "shared", usageHidden: "shared", defaultView: "device", suggestionChip: "device",
-  terminalInputMode: "device", keyBarExtras: "device", keyBarItems: "device", keyBarCustomItems: "device", shortcutOverrides: "device", herdrPrefixKeys: "device", density: "device", phoneTabs: "device",
+  terminalInputMode: "device", keyBarExtras: "device", keyBarItems: "device", keyBarCustomItems: "device", keyBarOwnKeys: "device", shortcutOverrides: "device", herdrPrefixKeys: "device", density: "device", phoneTabs: "device",
   terminalFontSize: "device",
   terminalWheelSpeed: "device", terminalFontFamily: "device", paneClipboard: "device", releasePaneAway: "device",
   terminalImages: "device",
@@ -370,6 +372,7 @@ export const DEFAULT_SETTINGS: Settings = {
   keyBarExtras: ["alt"],
   keyBarItems: DEFAULT_KEY_BAR_ITEMS,
   keyBarCustomItems: null,
+  keyBarOwnKeys: [],
   shortcutOverrides: {},
   herdrPrefixKeys: false,
   theme: "system",
@@ -588,6 +591,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     keyBarExtras,
     keyBarItems: sanitizeKeyBarItems(record["keyBarItems"], keyBarFallback),
     keyBarCustomItems: Array.isArray(record["keyBarCustomItems"]) ? sanitizeKeyBarItems(record["keyBarCustomItems"], []) : null,
+    keyBarOwnKeys: sanitizeKeyBarItems(record["keyBarOwnKeys"], []),
     shortcutOverrides: sanitizeShortcutOverrides(record["shortcutOverrides"]),
     herdrPrefixKeys: typeof record["herdrPrefixKeys"] === "boolean" ? record["herdrPrefixKeys"] : DEFAULT_SETTINGS.herdrPrefixKeys,
     theme,
@@ -778,14 +782,14 @@ function plainKeyBarItems(items: readonly KeyBarItem[]): KeyBarItem[] {
  * The main record's plain keys differ from the mirror this code wrote: an older tab edited the bar, and its edit wins.
  * A bar not saved since the History key came (no `history` mark) that is one of the fixed layouts gets it (withHistoryKey).
  */
-function readKeyBar(fallback: Pick<Settings, "keyBarItems" | "keyBarCustomItems">): Pick<Settings, "keyBarItems" | "keyBarCustomItems"> {
+function readKeyBar(fallback: Pick<Settings, "keyBarItems" | "keyBarCustomItems" | "keyBarOwnKeys">): Pick<Settings, "keyBarItems" | "keyBarCustomItems" | "keyBarOwnKeys"> {
   const stored = readStorageJson(KEY_BAR_STORAGE_KEY);
   if (typeof stored !== "object" || stored === null || !Array.isArray((stored as { items?: unknown }).items)) return { ...fallback, keyBarItems: withHistoryKey(fallback.keyBarItems) };
-  const { keyBarItems, keyBarCustomItems } = sanitizeSettings({ keyBarItems: (stored as { items: unknown }).items, keyBarCustomItems: (stored as { custom?: unknown }).custom });
+  const { keyBarItems, keyBarCustomItems, keyBarOwnKeys } = sanitizeSettings({ keyBarItems: (stored as { items: unknown }).items, keyBarCustomItems: (stored as { custom?: unknown }).custom, keyBarOwnKeys: (stored as { own?: unknown }).own });
   const marked = (stored as { history?: unknown }).history === true;
   const mirror = plainKeyBarItems(keyBarItems);
   const items = JSON.stringify(mirror) !== JSON.stringify(plainKeyBarItems(fallback.keyBarItems)) ? fallback.keyBarItems : keyBarItems;
-  return { keyBarItems: marked ? items : withHistoryKey(items), keyBarCustomItems };
+  return { keyBarItems: marked ? items : withHistoryKey(items), keyBarCustomItems, keyBarOwnKeys };
 }
 
 function readStorageJson(key: string): unknown {
@@ -946,9 +950,10 @@ export function saveSettings(settings: Settings): boolean {
     // the earlier key's true would come back under a reset to null
     if (window.localStorage.getItem(LEGACY_TERMINAL_IMAGES_STORAGE_KEY) !== null) window.localStorage.removeItem(LEGACY_TERMINAL_IMAGES_STORAGE_KEY);
     window.localStorage.setItem(ENTER_SENDS_STORAGE_KEY, JSON.stringify(mirrored.enterSends));
-    window.localStorage.setItem(KEY_BAR_STORAGE_KEY, JSON.stringify({ items: mirrored.keyBarItems, custom: mirrored.keyBarCustomItems, history: true }));
+    window.localStorage.setItem(KEY_BAR_STORAGE_KEY, JSON.stringify({ items: mirrored.keyBarItems, custom: mirrored.keyBarCustomItems, own: mirrored.keyBarOwnKeys, history: true }));
     main["keyBarItems"] = plainKeyBarItems(mirrored.keyBarItems);
     delete main["keyBarCustomItems"];
+    delete main["keyBarOwnKeys"];
     window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(main));
     return true;
   } catch {
