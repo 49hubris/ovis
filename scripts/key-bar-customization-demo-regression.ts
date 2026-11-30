@@ -225,6 +225,33 @@ async function checkDragging(page: Page): Promise<void> {
     await touch("touchEnd");
     await putDown();
     assert.equal(await saves(), 0, "releasing in the original slot does not save");
+    // held by its edge and let go there, beside a wider and a narrower neighbour: still its own slot
+    for (const index of [1, 3]) {
+      const held = await barKey(index).boundingBox();
+      assert.ok(held);
+      for (const x of [held.x + 3, held.x + held.width - 3]) {
+        await touch("touchStart", { x, y: start.y });
+        await lifted();
+        await touch("touchEnd");
+        await putDown();
+      }
+    }
+    assert.equal(await saves(), 0, "a key held by its edge and let go where it was does not move");
+    // Escape puts a palette key back, and the mouse's release on that same key adds nothing
+    const f6 = dialog.locator('[data-palette-key][aria-label="F6"]');
+    await f6.scrollIntoViewIfNeeded();
+    const onF6 = await center(f6);
+    await page.mouse.move(onF6.x - 6, onF6.y);
+    await page.mouse.down();
+    await page.mouse.move(onF6.x + 6, onF6.y, { steps: 4 });
+    await lifted();
+    await page.keyboard.press("Escape");
+    await putDown();
+    await page.mouse.up();
+    await settled(page);
+    assert.equal(await f6.getAttribute("aria-pressed"), "false", "the release after Escape is no tap on the key");
+    assert.equal(await saves(), 0, "a drag put back with Escape saves nothing");
+    await dialog.locator(".key-bar-editor-palette").evaluate((node) => { node.scrollTop = 0; });
 
     const swipe = await center(barKey(3));
     await touch("touchStart", swipe);
@@ -243,13 +270,12 @@ async function checkDragging(page: Page): Promise<void> {
     await row().evaluate((node) => { node.scrollLeft = 0; });
 
     start = await center(barKey(0));
-    const lifting = await barKey(0).boundingBox();
     const third = await barKey(2).boundingBox();
-    assert.ok(lifting && third);
+    assert.ok(third);
     await page.mouse.move(start.x, start.y);
     await page.mouse.down();
-    // the keys after the lifted one close up by its width: the third key's right edge is that much nearer
-    await page.mouse.move(third.x + third.width - lifting.width, start.y, { steps: 8 });
+    // a key passes a neighbour when its middle passes the middle of that neighbour's place
+    await page.mouse.move(third.x + third.width - 4, start.y, { steps: 8 });
     await lifted();
     await page.mouse.up();
     await putDown();

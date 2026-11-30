@@ -138,6 +138,7 @@ export const SETTINGS_ZH: Record<string, string> = {
   "Microphone": "麦克风",
   "Move {name} left": "将 {name} 左移",
   "Move {name} right": "将 {name} 右移",
+  "My keys is full. Delete a key to make a new one.": "我的按键已满。请先删除一个按键再新建。",
   "The key bar is full.": "按键栏已满。",
   "The mic and the keyboard key stay at the right end.": "麦克风和键盘键固定在右端。",
   "This button keeps its own place on the bar.": "此按钮的位置是固定的。",

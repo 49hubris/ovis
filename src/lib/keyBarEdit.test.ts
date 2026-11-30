@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
 import { DEFAULT_KEY_BAR_ITEMS, KEY_BAR_ITEMS_MAX, KEY_BAR_LEAN_ITEMS, keyBarItemId, sanitizeKeyBarItems, type KeyBarItem } from "./keyBar.ts";
-import { dropSlot, editKeyBar, isOwnKey, KEY_BAR_UNDO_MAX, KEY_PALETTE_BASIC, KEY_PALETTE_FUNCTION, ownKeys, pushUndo, type KeyBarEditState } from "./keyBarEdit.ts";
+import { dropSlot, editKeyBar, isOwnKey, KEY_BAR_OWN_MAX, KEY_BAR_UNDO_MAX, KEY_PALETTE_BASIC, KEY_PALETTE_FUNCTION, ownKeys, pushUndo, sameKeyBarState, type KeyBarEditState, type KeyBarUndoStep } from "./keyBarEdit.ts";
 
 const ESC: KeyBarItem = { type: "key", key: "Escape" };
 const TAB: KeyBarItem = { type: "key", key: "Tab" };
@@ -76,8 +76,17 @@ describe("moving and removing a key", () => {
     expect(editKeyBar(bar([ESC, TAB]), { type: "remove", id: id(ESC) })).toEqual(bar([TAB]));
   });
 
-  it("forgets a key of the person's own everywhere", () => {
+  it("forgets a key of the person's own everywhere, the custom bar set aside included", () => {
     expect(editKeyBar(bar([ESC, STATUS], [STATUS, PREFIX]), { type: "forget", id: id(STATUS) })).toEqual(bar([ESC], [PREFIX]));
+    expect(editKeyBar(bar([...KEY_BAR_LEAN_ITEMS], [STATUS], [ESC, STATUS]), { type: "forget", id: id(STATUS) })).toEqual(bar([...KEY_BAR_LEAN_ITEMS], [], [ESC]));
+  });
+
+  it("lets the oldest of My keys go when a key leaving the bar would make one too many", () => {
+    const kept: KeyBarItem[] = Array.from({ length: KEY_BAR_OWN_MAX }, (_, index) => ({ type: "text", text: `line ${index}`, enter: false }));
+    const off = editKeyBar(bar([ESC, STATUS], kept), { type: "remove", id: id(STATUS) });
+    expect(off.keyBarOwnKeys).toHaveLength(KEY_BAR_OWN_MAX);
+    expect(off.keyBarOwnKeys.at(-1)).toEqual(STATUS);
+    expect(off.keyBarOwnKeys[0]).toEqual(kept[1]!);
   });
 
   it("hands back the same state when an edit changes nothing, so no undo step is made of it", () => {
@@ -104,11 +113,22 @@ describe("back to the default bar", () => {
 });
 
 describe("undo", () => {
+  const step = (index: number): KeyBarUndoStep => ({ before: bar([ESC]), after: bar([{ type: "text", text: `step ${index}`, enter: false }]) });
+
   it("keeps the newest steps and drops the oldest past its limit", () => {
-    let stack: KeyBarEditState[] = [];
-    for (let index = 0; index < KEY_BAR_UNDO_MAX + 3; index++) stack = pushUndo(stack, bar([{ type: "text", text: `step ${index}`, enter: false }]));
+    let stack: KeyBarUndoStep[] = [];
+    for (let index = 0; index < KEY_BAR_UNDO_MAX + 3; index++) stack = pushUndo(stack, step(index));
     expect(stack).toHaveLength(KEY_BAR_UNDO_MAX);
-    expect(stack.at(-1)!.keyBarItems).toEqual([{ type: "text", text: `step ${KEY_BAR_UNDO_MAX + 2}`, enter: false }]);
-    expect(stack[0]!.keyBarItems).toEqual([{ type: "text", text: "step 3", enter: false }]);
+    expect(stack.at(-1)).toEqual(step(KEY_BAR_UNDO_MAX + 2));
+    expect(stack[0]).toEqual(step(3));
+  });
+
+  it("tells a bar that is as a change left it from one changed since: order, a key's name, the custom bar, My keys", () => {
+    const left = bar([ESC, STATUS], [STATUS], [TAB]);
+    expect(sameKeyBarState(left, bar([ESC, { ...STATUS }], [STATUS], [TAB]))).toBe(true);
+    expect(sameKeyBarState(left, bar([STATUS, ESC], [STATUS], [TAB]))).toBe(false);
+    expect(sameKeyBarState(left, bar([ESC, { ...STATUS, label: "st" }], [STATUS], [TAB]))).toBe(false);
+    expect(sameKeyBarState(left, bar([ESC, STATUS], [STATUS], null))).toBe(false);
+    expect(sameKeyBarState(left, bar([ESC, STATUS], [], [TAB]))).toBe(false);
   });
 });

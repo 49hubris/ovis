@@ -29,10 +29,13 @@ export function isOwnKey(item: KeyBarItem): boolean {
   return !PALETTE_IDS.has(keyBarItemId(item));
 }
 
+/** My keys hold as many keys as a bar: past that the editor makes no new one, and the oldest gives way to a key that leaves the bar */
+export const KEY_BAR_OWN_MAX = KEY_BAR_ITEMS_MAX;
+
 function withOwn(own: readonly KeyBarItem[], items: readonly KeyBarItem[]): KeyBarItem[] {
   const ids = new Set(own.map(keyBarItemId));
   const added = items.filter((item) => isOwnKey(item) && !ids.has(keyBarItemId(item)));
-  return added.length === 0 ? own as KeyBarItem[] : [...own, ...added].slice(0, KEY_BAR_ITEMS_MAX);
+  return added.length === 0 ? own as KeyBarItem[] : [...own, ...added].slice(-KEY_BAR_OWN_MAX);
 }
 
 /** My keys: the kept ones in the order they were made, then those only the bar holds */
@@ -45,7 +48,7 @@ export type KeyBarEdit =
   | { type: "place"; item: KeyBarItem; slot: number }
   | { type: "shift"; id: string; by: -1 | 1 }
   | { type: "remove"; id: string }
-  /** a key of the person's own, gone from the bar and from My keys */
+  /** a key of the person's own, gone from the bar, from the custom bar set aside and from My keys */
   | { type: "forget"; id: string }
   | { type: "reset" };
 
@@ -81,10 +84,12 @@ export function editKeyBar(state: KeyBarEditState, edit: KeyBarEdit): KeyBarEdit
       return { ...state, keyBarItems: items.filter((item) => item !== removed), keyBarOwnKeys: withOwn(state.keyBarOwnKeys, [removed]) };
     }
     case "forget": {
-      const kept = state.keyBarOwnKeys.filter((item) => keyBarItemId(item) !== edit.id);
-      const left = items.filter((item) => keyBarItemId(item) !== edit.id);
-      if (kept.length === state.keyBarOwnKeys.length && left.length === items.length) return state;
-      return { ...state, keyBarItems: left, keyBarOwnKeys: kept };
+      const without = (keys: readonly KeyBarItem[]): KeyBarItem[] => keys.filter((item) => keyBarItemId(item) !== edit.id);
+      const kept = without(state.keyBarOwnKeys);
+      const left = without(items);
+      const aside = state.keyBarCustomItems === null ? null : without(state.keyBarCustomItems);
+      if (kept.length === state.keyBarOwnKeys.length && left.length === items.length && aside?.length === state.keyBarCustomItems?.length) return state;
+      return { keyBarItems: left, keyBarCustomItems: aside, keyBarOwnKeys: kept };
     }
     case "reset": {
       const chosen = chooseKeyBarLayout("full", items, state.keyBarCustomItems);
@@ -101,6 +106,16 @@ export function dropSlot(x: number, boxes: readonly { left: number; right: numbe
 
 export const KEY_BAR_UNDO_MAX = 20;
 
-export function pushUndo(stack: readonly KeyBarEditState[], state: KeyBarEditState): KeyBarEditState[] {
-  return [...stack, state].slice(-KEY_BAR_UNDO_MAX);
+/** one change the editor made: undone only while the bar is still as that change left it */
+export interface KeyBarUndoStep {
+  before: KeyBarEditState;
+  after: KeyBarEditState;
+}
+
+export function pushUndo(stack: readonly KeyBarUndoStep[], step: KeyBarUndoStep): KeyBarUndoStep[] {
+  return [...stack, step].slice(-KEY_BAR_UNDO_MAX);
+}
+
+export function sameKeyBarState(a: KeyBarEditState, b: KeyBarEditState): boolean {
+  return JSON.stringify([a.keyBarItems, a.keyBarCustomItems, a.keyBarOwnKeys]) === JSON.stringify([b.keyBarItems, b.keyBarCustomItems, b.keyBarOwnKeys]);
 }

@@ -37,11 +37,14 @@ interface KeyBarPaletteProps {
   onForget: (id: string) => void;
   /** a key made in the New key form: false when the bar could not take it */
   onCreate: (item: KeyBarItem) => boolean;
+  /** false once My keys is full: New key then makes none, and says so through `onCreateRefused` */
+  canCreate: boolean;
+  onCreateRefused: () => void;
   children?: ReactNode;
 }
 
 /** The keys a bar can take, in three groups; each is a toggle for a tap and a handle for a drag (`data-palette-key`). */
-export function KeyBarPalette({ onBar, mine, full, carried, onToggle, onForget, onCreate, children }: KeyBarPaletteProps) {
+export function KeyBarPalette({ onBar, mine, full, carried, onToggle, onForget, onCreate, canCreate, onCreateRefused, children }: KeyBarPaletteProps) {
   const t = useT();
   const [formOpen, setFormOpen] = useState(false);
   const chip = (item: KeyBarItem) => {
@@ -70,9 +73,9 @@ export function KeyBarPalette({ onBar, mine, full, carried, onToggle, onForget, 
             <button type="button" className="key-bar-editor-forget" aria-label={forget} title={forget} onClick={() => onForget(keyBarItemId(item))}><X aria-hidden="true" /></button>
           </span>;
         })}
-        <button type="button" className="key key-bar-editor-new" aria-expanded={formOpen} onClick={() => setFormOpen((open) => !open)}><Plus aria-hidden="true" />{t("New key")}</button>
+        <button type="button" className="key key-bar-editor-new" aria-expanded={formOpen && canCreate} aria-disabled={!canCreate || undefined} onClick={() => { if (canCreate) setFormOpen((open) => !open); else onCreateRefused(); }}><Plus aria-hidden="true" />{t("New key")}</button>
       </>)}
-      {formOpen && <KeyBarNewKey taken={new Set([...onBar, ...mine.map(keyBarItemId)])} onAdd={(item) => { if (onCreate(item)) setFormOpen(false); }} />}
+      {formOpen && canCreate && <KeyBarNewKey taken={new Set([...onBar, ...mine.map(keyBarItemId)])} onAdd={(item) => { if (onCreate(item)) setFormOpen(false); }} />}
       {children}
     </div>
   );
