@@ -164,3 +164,20 @@ it("a device's send a dialog stopped can go again with its key once the dialog i
   expect(await device(drive, "send", { session: "t7", task: "go", key: "k1" })).toMatchObject({ kind: "accepted", duplicate: false });
   expect(sent).toEqual([{ terminal: "t7", text: "go" }]);
 });
+
+it("a device's send never shares a turn number with a chat turn typed while it was checked", async () => {
+  // a check of the send's that awaits: the chat types its own turn meanwhile
+  const options = (hub as unknown as { terminal: { options: { guards?: { send: unknown[] } } } }).terminal.options;
+  options.guards = { send: [{ id: "chat-meanwhile", stage: "after", check: async () => { hub.chatSent("t7", "claude", "from the chat", "window", clock); return null; } }] };
+  try {
+    expect(await device(drive, "send", { session: "t7", task: "from the phone" })).toMatchObject({ error: { code: "busy" } });
+    expect(sent).toEqual([]);
+  } finally { delete options.guards; }
+});
+
+it("an agent's child a device's send may have reached stays the person's", async () => {
+  const realSend = core.send;
+  core.send = async () => { core.send = realSend; throw new Error("the answer was lost"); };
+  expect(await device(drive, "send", { session: "t5", task: "maybe went" })).toMatchObject({ error: { code: "unavailable" } });
+  expect(await lineCall(hub.address, { id: 1, contract: FAP_CONTRACT, token, verb: "send", args: { session: "t5", task: "x" } }, 2000)).toMatchObject({ error: { code: "taken_over" } });
+});

@@ -449,8 +449,9 @@ export class TerminalDriver implements SessionDriver {
       : answer("accepted", { session: row.terminal, accepted: true, turn_id: `${row.id}.${c.duplicate.n}`, key, duplicate: true });
     for (const guard of guards) if (guard.stage === "after") { const refused = await guard.check(c); if (refused) return refused; }
     const n = (last?.n ?? 0) + 1;
-    // the checks awaited: a person may have taken the child over meanwhile
+    // the checks awaited: a person may have taken the child over meanwhile, or the chat typed a turn of its own
     if (row.held) return refuse("taken_over", "A person took this session over while the send was being checked.");
+    if (row.turns.at(-1) !== last) return refuse("busy", "Another turn began while the send was being checked.");
     if (signal?.aborted) return refuse("unavailable", "The request ended before anything was typed.");
     const turn: ToolChild["turns"][number] = { key, n, seq: null, end: null, term: { base: t?.turn ?? 0, at: this.options.now(), text: task, began: null, hook: null, ended_at: null } };
     row.turns.push(turn); this.options.ledger.save();

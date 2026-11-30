@@ -458,3 +458,20 @@ it("a start whose run ended while hc started it keeps nothing running there", as
   expect(await b.device({ contract: FAP_CONTRACT, verb: "open", args: { harness: "claude", cwd: tmpdir(), key: "fap-on.z" }, caller: { run: "r1" } }, { id: A_AT_B, role: "drive" }, new AbortController().signal)).toMatchObject({ error: { code: "start_failed" } });
   expect(terminals.get("t21")).toMatchObject({ finished_ms: 1 });
 });
+
+it("a device's events stream that ended while its first state was read writes no queued event", async () => {
+  const card = raised();
+  const pending = call("open", ask);
+  answer(await card, 1);
+  await pending;
+  const held = Promise.withResolvers<void>();
+  holdB = held.promise;
+  const lines: unknown[] = [], stop = new AbortController();
+  const done = a.deviceEvents("phone", undefined, () => true, line => lines.push(line), stop.signal);
+  await reachedHold;
+  a.events.emit({ session: "m-desk/t21", type: "turn_started" });
+  stop.abort();
+  held.resolve();
+  await done;
+  expect(lines).toEqual([]);
+});

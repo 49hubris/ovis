@@ -468,7 +468,7 @@ export class AgentToolHub {
     let sent = after?.seq ?? 0, live = false;
     const queued: FapEvent[] = [];
     const deliver = (event: FapEvent) => {
-      if (!auth()) { end(); return; }
+      if (!auth() || signal.aborted) { end(); return; }
       if (event.seq > sent && mine(event.session)) write(answer("event", event));
       sent = Math.max(sent, event.seq);
     };
@@ -578,7 +578,7 @@ export class AgentToolHub {
       if (!pane?.agent && verb !== "close") return refuse("unknown_session", "No agent runs in that session.");
       // an agent's child a person acts on is theirs from now on (G9): held before anything goes, so the parent's own send
       // cannot slip in; a send that then types nothing hands it back as it was
-      const heldBefore = child?.held === true;
+      const heldBefore = child?.held === true, lastBefore = child?.turns.at(-1);
       if (child) this.terminal.personTyped(session);
       const row = this.terminal.adopt(session, pane?.agent ?? "");
       // the row is the pane's, whichever device acts on it: each act is written as its own (design 5.3)
@@ -589,7 +589,8 @@ export class AgentToolHub {
         const out = await this.terminal.send(as, args, signal) as Record<string, unknown>;
         // the driver drops a turn that never went from the row it was given: the pane's own row keeps the same turns
         row.turns = as.turns;
-        if (child && !heldBefore && out.kind !== "accepted") { child.held = false; this.ledger.save(); }
+        // handed back only when nothing was typed: a turn the driver kept (delivery unconfirmed) may have reached the agent
+        if (child && !heldBefore && out.kind !== "accepted" && as.turns.at(-1) === lastBefore) { child.held = false; this.ledger.save(); }
         return out;
       }
       if (verb === "interrupt") {
