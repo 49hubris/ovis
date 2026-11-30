@@ -331,6 +331,9 @@ function KeyPanel({ bar, anchorKey, label, className, dock, onTop, onClose, chil
       const width = panel.offsetWidth;
       const right = window.innerWidth - width - PANEL_GAP_PX;
       const left = dock === "right" ? Math.max(PANEL_GAP_PX, right) : Math.max(PANEL_GAP_PX, Math.min(keyBox.left + keyBox.width / 2 - width / 2, right));
+      // the room above the bar: a short screen (a cover screen with its keyboard up) shrinks the panel
+      // into it (KeyBar.css), never over the bar and the key that closes it
+      panel.style.setProperty("--key-panel-room", `${Math.max(0, barBox.top - 2 * PANEL_GAP_PX)}px`);
       const top = Math.max(PANEL_GAP_PX, barBox.top - panel.offsetHeight - PANEL_GAP_PX);
       setPlace({ left, top });
       onTop?.(top);
