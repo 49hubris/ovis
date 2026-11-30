@@ -556,7 +556,8 @@ export class AgentToolHub {
       }
       return this.driverOf(row).result(row, args.turn);
     }
-    return this.serial(run.id, async () => {
+    // one pane's acts are one queue, whichever device sends them: two devices never reserve the same turn of a pane
+    return this.serial(`pane:${session}`, async () => {
       if (acp) {
         // an ACP child: a person's Stop is the hold the chat's Stop takes; its words go through its chat
         if (verb === "interrupt") {
@@ -575,13 +576,22 @@ export class AgentToolHub {
       }
       const pane = (await sessionSnapshot()).panes.find(candidate => candidate.pane_id === session);
       if (!pane?.agent && verb !== "close") return refuse("unknown_session", "No agent runs in that session.");
-      // an agent's child a person acts on is theirs from now on (G9)
+      // an agent's child a person acts on is theirs from now on (G9): held before anything goes, so the parent's own send
+      // cannot slip in; a send that then types nothing hands it back as it was
+      const heldBefore = child?.held === true;
       if (child) this.terminal.personTyped(session);
       const row = this.terminal.adopt(session, pane?.agent ?? "");
       // the row is the pane's, whichever device acts on it: each act is written as its own (design 5.3)
       const as = { ...row, starter: run.id };
       this.watchCore();
-      if (verb === "send") return isRecord(args.answer) ? refuse("unsupported", "Answer the agent's question in Ovis, where its card is.") : this.terminal.send(as, args);
+      if (verb === "send") {
+        if (isRecord(args.answer)) return refuse("unsupported", "Answer the agent's question in Ovis, where its card is.");
+        const out = await this.terminal.send(as, args, signal) as Record<string, unknown>;
+        // the driver drops a turn that never went from the row it was given: the pane's own row keeps the same turns
+        row.turns = as.turns;
+        if (child && !heldBefore && out.kind !== "accepted") { child.held = false; this.ledger.save(); }
+        return out;
+      }
       if (verb === "interrupt") {
         const out = await this.terminal.interrupt(row, args.turn);
         if (isRefusal(out)) return out;
@@ -623,6 +633,7 @@ export class AgentToolHub {
       cwd: typeof args.cwd === "string" ? args.cwd : null, task: typeof args.task === "string" ? args.task : null, wire: typeof args.wire === "string" ? args.wire : null };
     let card = this.cards.find(ask);
     if (card === "other") return refuse("bad_request", "This key was used for another start.");
+    if (card === "spent") return refuse("bad_request", "This key was used long ago: its start cannot be read any more, and it never starts again. Use a new key.");
     const repeated = card !== undefined && card.outcome !== null;
     if (!card) {
       if (pc.state !== "connected") return refuse("unavailable", "That PC is not connected now.");

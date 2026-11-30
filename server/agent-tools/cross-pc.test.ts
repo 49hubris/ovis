@@ -26,6 +26,8 @@ const reachedB: (() => void)[] = [];
 let holdB: Promise<void> | null = null;
 // told as herdr-core runs a program on the machine with no Ovis (its version lookup)
 let onExec = () => {};
+// told as hc starts a terminal
+let onRun = () => {};
 let reachedHold: Promise<void> = Promise.resolve();
 let heldReached: (() => void) | null = null;
 // a read of hc moves the clock on, so a wait measured on it ends (wait_s)
@@ -35,6 +37,7 @@ const terminals = new Map<string, Partial<Terminal>>();
 let version: { mockRestore(): void };
 const core: FapCore = {
   run: async spec => {
+    onRun();
     runs.push(spec);
     const address = spec.on ? `lab/t${20 + runs.length}` : `t${20 + runs.length}`;
     const t = { address, labels: spec.labels ?? {}, reported: true, status: { state: "idle" }, turn: 0, finished_ms: null } as Partial<Terminal>;
@@ -55,7 +58,7 @@ const audit = (at: string) => readFileSync(join(at, "audit.jsonl"), "utf8").trim
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "fap-cross-pc-"));
-  clock = Date.now(); toB.length = 0; runs.length = 0; terminals.clear(); cardWaitMs = undefined; tick = 0; holdB = null; onExec = () => {};
+  clock = Date.now(); toB.length = 0; runs.length = 0; terminals.clear(); cardWaitMs = undefined; tick = 0; holdB = null; onExec = () => {}; onRun = () => {};
   ({ promise: reachedHold, resolve: heldReached } = Promise.withResolvers<void>());
   settingA = { level: "start", depth: 1, harnesses: ["claude"] };
   settingB = { level: "start", depth: 1, harnesses: ["claude"] };
@@ -433,4 +436,25 @@ it("a turn record that cannot be written costs the chat its receipt, never the s
   const warn = spyOn(console, "warn").mockImplementation(() => {});
   try { expect(chatSentThroughFap("t1", "claude", "hi", "phone", Date.now())).toBeNull(); }
   finally { warn.mockRestore(); useAgentToolHub(null); }
+});
+
+it("a key whose card was trimmed from the kept list never asks or starts again", () => {
+  const list = new CrossPcCards(() => clock);
+  list.persist(join(dir, "spent-cards.json"));
+  const ask = (key: string) => ({ run: "r1", pane: "t1", caller: "claude", machine: { id: "m-desk", name: "desk", kind: "relay", server_id: null }, harness: "claude", cwd: null, task: null, wire: null, key });
+  for (let i = 0; i <= 256; i++) {
+    const card = list.raise(ask(`k${i}`)) as Card;
+    clock += 2_000;
+    list.answer({ pane_id: "t1", prompt_id: card.id, option_index: 1 } as never, "phone");
+  }
+  expect(list.find(ask("k0"))).toBe("spent");
+  const again = new CrossPcCards(() => clock);
+  again.persist(join(dir, "spent-cards.json"));
+  expect(again.find(ask("k0"))).toBe("spent");
+});
+
+it("a start whose run ended while hc started it keeps nothing running there", async () => {
+  onRun = () => b.runs.revokeAll();
+  expect(await b.device({ contract: FAP_CONTRACT, verb: "open", args: { harness: "claude", cwd: tmpdir(), key: "fap-on.z" }, caller: { run: "r1" } }, { id: A_AT_B, role: "drive" }, new AbortController().signal)).toMatchObject({ error: { code: "start_failed" } });
+  expect(terminals.get("t21")).toMatchObject({ finished_ms: 1 });
 });
