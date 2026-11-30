@@ -8,7 +8,7 @@
  * The lifted key is drawn as a copy that follows the pointer; the key itself stays in the document
  * the whole time, because a touch whose target leaves the document stops reaching the page.
  */
-import { HOLD_MS, heldStill } from "./touchReorder.ts";
+import { HOLD_MS } from "./touchReorder.ts";
 
 export interface LiftableKey {
   id: string;
@@ -17,7 +17,7 @@ export interface LiftableKey {
 
 export interface KeyDragHandlers {
   keyAt: (target: Element) => LiftableKey | null;
-  onLift: (key: LiftableKey) => void;
+  onLift: (key: LiftableKey, x: number, y: number) => void;
   /** every frame while a key is up, so the bar can scroll under a pointer held at its edge */
   onMove: (key: LiftableKey, x: number, y: number) => void;
   onDrop: (key: LiftableKey, x: number, y: number) => void;
@@ -25,12 +25,23 @@ export interface KeyDragHandlers {
 }
 
 const MOUSE_SLOP_PX = 4;
+/** under the 8 px at which a sheet takes a downward drag as its own (lib/sheets.ts): a hold ends before the sheet moves */
+const HOLD_STILL_PX = 6;
 const LIFT_HAPTIC_MS = 8;
 
+/** the pointer that pressed: a mouse or pen by its pointer id, a finger by its touch identifier */
+type Contact = { pointer: number } | { touch: number };
+
 export function watchKeyDrag(root: HTMLElement, handlers: KeyDragHandlers): () => void {
-  let press: { key: LiftableKey; x: number; y: number; pointer: number | null; timer: number } | null = null;
-  let lift: { key: LiftableKey; ghost: HTMLElement; x: number; y: number; grabX: number; grabY: number; frame: number } | null = null;
+  let press: { key: LiftableKey; contact: Contact; x: number; y: number; timer: number } | null = null;
+  let lift: { key: LiftableKey; contact: Contact; ghost: HTMLElement; x: number; y: number; grabX: number; grabY: number; frame: number } | null = null;
+  // the mouse whose lift Escape put back is still down: its release is no click either
+  let spent: number | null = null;
   let swallowClick = false;
+
+  const byPointer = (contact: Contact | undefined, id: number): boolean => contact !== undefined && "pointer" in contact && contact.pointer === id;
+  const ownTouch = (contact: Contact | undefined, touches: TouchList): Touch | undefined =>
+    contact !== undefined && "touch" in contact ? Array.from(touches).find((touch) => touch.identifier === contact.touch) : undefined;
 
   const clearPress = (): void => {
     if (press !== null) window.clearTimeout(press.timer);
@@ -47,22 +58,21 @@ export function watchKeyDrag(root: HTMLElement, handlers: KeyDragHandlers): () =
 
   const pickUp = (): void => {
     if (press === null) return;
-    const { key, x, y } = press;
+    const { key, contact, x, y } = press;
     clearPress();
     if (!key.element.isConnected) return;
     const box = key.element.getBoundingClientRect();
-    const drawn = window.getComputedStyle(key.element);
     const ghost = key.element.cloneNode(true) as HTMLElement;
     ghost.removeAttribute("id");
-    ghost.className = `key key-bar-editor-ghost`;
+    ghost.className = "key key-bar-editor-ghost";
     ghost.setAttribute("aria-hidden", "true");
     ghost.style.width = `${box.width}px`;
     ghost.style.height = `${box.height}px`;
-    ghost.style.borderRadius = drawn.borderRadius;
+    ghost.style.borderRadius = window.getComputedStyle(key.element).borderRadius;
     document.body.appendChild(ghost);
     document.getSelection?.()?.removeAllRanges();
-    lift = { key, ghost, x, y, grabX: x - box.left, grabY: y - box.top, frame: 0 };
-    handlers.onLift(key);
+    lift = { key, contact, ghost, x, y, grabX: x - box.left, grabY: y - box.top, frame: 0 };
+    handlers.onLift(key, x, y);
     frame();
   };
 
@@ -82,38 +92,48 @@ export function watchKeyDrag(root: HTMLElement, handlers: KeyDragHandlers): () =
 
   const cancel = (): void => {
     clearPress();
+    if (lift !== null && "pointer" in lift.contact) spent = lift.contact.pointer;
     if (putDown() !== null) handlers.onCancel();
+  };
+
+  // the click a release makes on whatever is under it is not a tap
+  const swallowNextClick = (): void => {
+    swallowClick = true;
+    window.setTimeout(() => { swallowClick = false; }, 0);
   };
 
   const onPointerDown = (event: PointerEvent): void => {
     if (event.pointerType === "touch" || !event.isPrimary || event.button !== 0 || lift !== null) return;
+    spent = null;
     const key = event.target instanceof Element ? handlers.keyAt(event.target) : null;
     clearPress();
-    if (key !== null) press = { key, x: event.clientX, y: event.clientY, pointer: event.pointerId, timer: 0 };
+    if (key !== null) press = { key, contact: { pointer: event.pointerId }, x: event.clientX, y: event.clientY, timer: 0 };
   };
   const onPointerMove = (event: PointerEvent): void => {
-    if (event.pointerType === "touch") return;
-    if (press !== null && press.pointer === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > MOUSE_SLOP_PX) pickUp();
-    if (lift === null) return;
+    if (byPointer(press?.contact, event.pointerId) && Math.hypot(event.clientX - press!.x, event.clientY - press!.y) > MOUSE_SLOP_PX) pickUp();
+    if (lift === null || !byPointer(lift.contact, event.pointerId)) return;
     event.preventDefault();
     lift.x = event.clientX;
     lift.y = event.clientY;
   };
   const onPointerUp = (event: PointerEvent): void => {
-    if (event.pointerType === "touch") return;
-    clearPress();
-    if (lift === null) return;
-    // the click this release makes on whatever is under it is not a tap
-    swallowClick = true;
-    window.setTimeout(() => { swallowClick = false; }, 0);
+    if (byPointer(press?.contact, event.pointerId)) clearPress();
+    if (spent === event.pointerId) {
+      spent = null;
+      swallowNextClick();
+    }
+    if (lift === null || !byPointer(lift.contact, event.pointerId)) return;
+    swallowNextClick();
     drop(event.clientX, event.clientY);
   };
   const onPointerCancel = (event: PointerEvent): void => {
-    if (event.pointerType !== "touch") cancel();
+    if (byPointer(press?.contact, event.pointerId)) clearPress();
+    if (byPointer(lift?.contact, event.pointerId)) cancel();
   };
 
   const onTouchStart = (event: TouchEvent): void => {
     const touch = event.touches[0];
+    // a second finger, or a finger while a mouse carries a key, puts the key back
     if (lift !== null || event.touches.length !== 1 || !touch) {
       cancel();
       return;
@@ -121,32 +141,33 @@ export function watchKeyDrag(root: HTMLElement, handlers: KeyDragHandlers): () =
     clearPress();
     const key = event.target instanceof Element ? handlers.keyAt(event.target) : null;
     if (key === null) return;
-    press = { key, x: touch.clientX, y: touch.clientY, pointer: null, timer: window.setTimeout(() => {
+    press = { key, contact: { touch: touch.identifier }, x: touch.clientX, y: touch.clientY, timer: window.setTimeout(() => {
       if (press === null) return;
       navigator.vibrate?.(LIFT_HAPTIC_MS);
       pickUp();
     }, HOLD_MS) };
   };
   const onTouchMove = (event: TouchEvent): void => {
-    const touch = event.touches[0];
-    if (!touch) return;
-    if (press !== null && press.pointer === null) {
-      if (!heldStill(touch.clientX - press.x, touch.clientY - press.y)) clearPress();
-      return;
-    }
-    if (lift === null) return;
+    const pressed = ownTouch(press?.contact, event.touches);
+    if (pressed !== undefined && Math.hypot(pressed.clientX - press!.x, pressed.clientY - press!.y) >= HOLD_STILL_PX) clearPress();
+    const carrying = ownTouch(lift?.contact, event.touches);
+    if (lift === null || carrying === undefined) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    lift.x = touch.clientX;
-    lift.y = touch.clientY;
+    lift.x = carrying.clientX;
+    lift.y = carrying.clientY;
   };
   const onTouchEnd = (event: TouchEvent): void => {
-    if (press?.pointer === null) clearPress();
-    if (lift === null) return;
+    if (ownTouch(press?.contact, event.changedTouches) !== undefined) clearPress();
+    if (lift === null || ownTouch(lift.contact, event.changedTouches) === undefined) return;
     // the click a lifted finger would make is not a tap on the key under it
     if (event.cancelable) event.preventDefault();
     event.stopImmediatePropagation();
     drop(lift.x, lift.y);
+  };
+  const onTouchCancel = (event: TouchEvent): void => {
+    if (ownTouch(press?.contact, event.changedTouches) !== undefined) clearPress();
+    if (ownTouch(lift?.contact, event.changedTouches) !== undefined) cancel();
   };
 
   const onClick = (event: MouseEvent): void => {
@@ -159,12 +180,13 @@ export function watchKeyDrag(root: HTMLElement, handlers: KeyDragHandlers): () =
   const onContextMenu = (event: Event): void => {
     if (press !== null || lift !== null) event.preventDefault();
   };
+  // While a key is up the keyboard edits nothing: Escape puts the key back (and does not also close
+  // the editor), and every other key waits for the drop.
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (lift === null || event.key !== "Escape" || event.isComposing) return;
-    // this Escape puts the key back: it does not also close the editor
+    if (lift === null) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    cancel();
+    if (event.key === "Escape" && !event.isComposing) cancel();
   };
 
   root.addEventListener("pointerdown", onPointerDown, true);
@@ -174,7 +196,7 @@ export function watchKeyDrag(root: HTMLElement, handlers: KeyDragHandlers): () =
   root.addEventListener("touchstart", onTouchStart, { capture: true, passive: true });
   window.addEventListener("touchmove", onTouchMove, { capture: true, passive: false });
   window.addEventListener("touchend", onTouchEnd, { capture: true, passive: false });
-  window.addEventListener("touchcancel", cancel, { capture: true, passive: true });
+  window.addEventListener("touchcancel", onTouchCancel, { capture: true, passive: true });
   window.addEventListener("click", onClick, true);
   root.addEventListener("contextmenu", onContextMenu, true);
   window.addEventListener("keydown", onKeyDown, true);
@@ -188,7 +210,7 @@ export function watchKeyDrag(root: HTMLElement, handlers: KeyDragHandlers): () =
     root.removeEventListener("touchstart", onTouchStart, { capture: true });
     window.removeEventListener("touchmove", onTouchMove, { capture: true });
     window.removeEventListener("touchend", onTouchEnd, { capture: true });
-    window.removeEventListener("touchcancel", cancel, { capture: true });
+    window.removeEventListener("touchcancel", onTouchCancel, { capture: true });
     window.removeEventListener("click", onClick, true);
     root.removeEventListener("contextmenu", onContextMenu, true);
     window.removeEventListener("keydown", onKeyDown, true);

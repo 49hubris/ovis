@@ -5338,9 +5338,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   the Terminal page's scroll position and focuses Edit key bar; closing the dialog resets it for
   the next open. The detail (`KeyBarEditor`) is a palette over a phone. The palette scrolls; the
   phone's lower end stays at the bottom at a phone's own width (`390px`, the whole sheet on a
-  phone): a strip of terminal, then the real `KeyBar` with this device's layout, Input line
-  switch, Paste, mic and keyboard control, so what is arranged is what the terminal draws. Its keys
-  type nothing there: a press picks a key.
+  phone): a strip of terminal, then the real `KeyBar` with this device's layout, so what is
+  arranged is what the terminal draws: on a touch screen with its Input line switch, Paste and
+  keyboard control (and the mic where dictation is on), on a desktop the keys alone. Its keys type
+  nothing there: a press picks a key.
   The palette has three groups: **Basic keys**, **Function keys** (the three panel keys by name,
   then the rest of the key catalog) and **My keys** (the person's own, each with a delete button,
   then **New key**, which opens the form for a text key or a combination in place). A palette key
@@ -5350,16 +5351,20 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   with a mouse, by dragging; a swipe still scrolls the palette and the bar's row. The lifted key
   follows the pointer as a raised copy, and the bar's keys step aside to show where it lands (a
   `--dur-base` transform, none under reduced motion); held at an end of the row, the row scrolls.
+  A key passes a neighbour when the middle of its cap passes the middle of that neighbour's place,
+  so a key held and let go where it was stays there, and the slot saved is the slot shown.
   Dropped on the bar it is added or moved there. A bar key let go off the bar is taken off, and
   while one is up the terminal strip says so (**Drop here to take it off the bar**, in
   `--danger-tint` once the pointer has left the bar). Release saves once; Escape or a cancelled
-  touch leaves the bar as it was. The mic, the keyboard control, the Input line switch, Paste and
+  touch leaves the bar as it was, and while a key is up the keyboard edits nothing. The mic, the keyboard control, the Input line switch, Paste and
   Attach are not keys of the bar: they cannot be lifted, and a press says why in the status line.
   No drag is required. The palette's taps add and remove; a picked key gets **Move left**, **Move
   right** and **Remove** beside its cap and place (`^C · 3/12`); with a keyboard the bar is one
   tab stop, where the arrow keys choose a key, Shift with an arrow moves it and Delete takes it
-  off. **Undo** steps back through the visit's changes (20 at most) and **Restore defaults**
-  returns the All keys row, keeping the bar that was there as the Custom one.
+  off. **Undo** steps back through the visit's changes (20 at most), each only while the bar is
+  still as that change left it: another tab's change of the bar is taken up at once and is never
+  undone from here. **Restore defaults** returns the All keys row, keeping the bar that was there
+  as the Custom one.
   None of the coding-agent apps this file compares against has a key bar to arrange, so the
   gesture is the phone's own: a home screen's hold, drag and drop into the dock, under a palette
   of what can be added, as a system's customize-toolbar sheet lays it out.
@@ -6044,7 +6049,9 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   an optional **Key name** (16 characters) for a text key, a combination or a sequence, drawn on
   its cap (`.key-label`, ending in an ellipsis past `9rem`) while its accessible name says what it
   sends. A key of the person's own stays in **My keys** when it leaves the bar (`keyBarOwnKeys`,
-  this device only, stored beside the bar) until its delete button removes it.
+  this device only, under its own key `ovis:key-bar-own`, which a build from before it never
+  writes) until its delete button removes it, from the bar and from a custom bar set aside too.
+  My keys hold 64; past that New key makes none and says so.
 - Settings → Terminal → **Key bar layout** offers three cards, each with its keys drawn as tiny
   caps: **Lean**, **All keys** (the default row
   above, still the default) and **Custom** (whatever the editor holds; any edit there makes the bar

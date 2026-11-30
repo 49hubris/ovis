@@ -7,10 +7,12 @@ import "./VoiceInput.css";
 import { KEY_BAR_ITEMS_MAX, keyBarItemId, keyBarItemLabel, keyBarLayoutOf, type KeyBarItem } from "../lib/keyBar.ts";
 import { watchKeyDrag } from "../lib/keyBarDrag.ts";
 import { carryKey, putCarriedKeyDown, trackCarriedKey, type CarriedKey } from "../lib/keyBarDrop.ts";
-import { editKeyBar, KEY_PALETTE_BASIC, KEY_PALETTE_FUNCTION, ownKeys, pushUndo, type KeyBarEdit, type KeyBarEditState } from "../lib/keyBarEdit.ts";
+import { editKeyBar, KEY_BAR_OWN_MAX, KEY_PALETTE_BASIC, KEY_PALETTE_FUNCTION, ownKeys, pushUndo, sameKeyBarState, type KeyBarEdit, type KeyBarEditState, type KeyBarUndoStep } from "../lib/keyBarEdit.ts";
 import { NO_STICKY_MODIFIERS } from "../lib/keys.ts";
-import { useSettings } from "../lib/settings.ts";
+import { KEY_BAR_OWN_STORAGE_KEY, KEY_BAR_STORAGE_KEY, loadSettings, useSettings, wantsVoiceInput } from "../lib/settings.ts";
+import { SETTINGS_STORAGE_KEY } from "../lib/themeBoot.ts";
 import { useT } from "../lib/i18n.ts";
+import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { KeyBar } from "./KeyBar.tsx";
 import { KeyBarPalette, keyBarKeyName } from "./KeyBarPalette.tsx";
 
@@ -19,6 +21,7 @@ const FIXED_KEYS = new Set(["direct", "paste", "attach"]);
 
 const nothing = (): void => {};
 const noAttach = (): null => null;
+const stateOf = ({ keyBarItems, keyBarCustomItems, keyBarOwnKeys }: KeyBarEditState): KeyBarEditState => ({ keyBarItems, keyBarCustomItems, keyBarOwnKeys });
 
 /**
  * The key bar editor: the palette of keys over a phone's lower end that draws the real bar, where
@@ -29,11 +32,14 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
   const { settings, own, update } = useSettings();
   const items = settings.keyBarItems;
   const onBar = new Set(items.map(keyBarItemId));
+  const mine = ownKeys(settings);
   const layout = keyBarLayoutOf(items);
   const direct = settings.terminalInputMode !== "line";
   const full = items.length >= KEY_BAR_ITEMS_MAX;
+  // the bar's Input line switch, Paste, mic and keyboard control are a touch screen's (PaneTerminal.tsx)
+  const touch = useMediaQuery("(pointer: coarse)");
 
-  const [undo, setUndo] = useState<KeyBarEditState[]>([]);
+  const [undo, setUndo] = useState<KeyBarUndoStep[]>([]);
   const [picked, setPicked] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [drag, setDrag] = useState<{ id: string; onBar: boolean; off: boolean } | null>(null);
@@ -45,13 +51,14 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
   const hintId = useId();
 
   const apply = (edit: KeyBarEdit): boolean => {
-    const { keyBarItems, keyBarCustomItems, keyBarOwnKeys } = own();
-    const before: KeyBarEditState = { keyBarItems, keyBarCustomItems, keyBarOwnKeys };
+    const before = stateOf(own());
     const after = editKeyBar(before, edit);
     setNote(null);
     if (after === before) return false;
-    setUndo((stack) => pushUndo(stack, before));
     update(after);
+    // as it was saved, which is what a later Undo compares the bar with
+    const step = { before, after: stateOf(own()) };
+    setUndo((stack) => pushUndo(stack, step));
     return true;
   };
   const place = (item: KeyBarItem, slot: number): boolean => {
@@ -60,13 +67,34 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
     else if (!onBar.has(keyBarItemId(item)) && full) setNote(t("The key bar is full."));
     return placed;
   };
+  // Undo takes back the editor's own last change only: once the bar is no longer as that change
+  // left it (another tab's edit, a layout chosen elsewhere), there is nothing of it to take back.
+  const lastStep = undo.at(-1);
+  const undoable = lastStep !== undefined && sameKeyBarState(stateOf(settings), lastStep.after);
   const undoLast = (): void => {
-    const last = undo.at(-1);
-    if (last === undefined) return;
+    if (!undoable) return;
     setUndo(undo.slice(0, -1));
     setNote(null);
-    update(last);
+    update(lastStep.before);
   };
+  const remove = (id: string): void => {
+    const at = items.findIndex((item) => keyBarItemId(item) === id);
+    const neighbour = items[at + 1] ?? items[at - 1];
+    // the focus follows to the key beside it, or to Undo when the bar is left empty
+    if (apply({ type: "remove", id })) focusNext.current = neighbour === undefined ? "" : keyBarItemId(neighbour);
+  };
+
+  // Another tab's change of the bar is taken up at once, so an edit or Undo here is never made on a
+  // bar that tab has since changed.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent): void => {
+      if (event.storageArea !== window.localStorage || (event.key !== null && event.key !== KEY_BAR_STORAGE_KEY && event.key !== KEY_BAR_OWN_STORAGE_KEY && event.key !== SETTINGS_STORAGE_KEY)) return;
+      const stored = stateOf(loadSettings());
+      if (!sameKeyBarState(stored, stateOf(own()))) update(stored);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [own, update]);
 
   const barKeys = (): HTMLElement[] => {
     const row = phoneRef.current?.querySelector(".key-bar-row");
@@ -95,8 +123,8 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
   });
 
   const notes = { pinned: t("The mic and the keyboard key stay at the right end."), fixed: t("This button keeps its own place on the bar.") };
-  const live = useRef({ items, apply, place, notes });
-  live.current = { items, apply, place, notes };
+  const live = useRef({ items, apply, place, remove, notes });
+  live.current = { items, apply, place, remove, notes };
 
   useEffect(() => {
     const root = rootRef.current;
@@ -106,19 +134,22 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
       const state = own();
       return [...state.keyBarItems, ...ownKeys(state), ...KEY_PALETTE_BASIC, ...KEY_PALETTE_FUNCTION].find((item) => keyBarItemId(item) === id);
     };
+    // The row's buttons are the bar's keys in order, one each. Were the bar ever to draw them
+    // otherwise, no button is taken for a key rather than a wrong one.
     const barItemAt = (target: Element): { key: HTMLElement; index: number; item: KeyBarItem } | null => {
       const key = target.closest<HTMLElement>(".key-bar-row > .key");
-      const index = key === null ? -1 : barKeys().indexOf(key);
+      const keys = barKeys();
+      const index = key === null || keys.length !== live.current.items.length ? -1 : keys.indexOf(key);
       const item = live.current.items[index];
       return key === null || item === undefined ? null : { key, index, item };
     };
     let carried: CarriedKey | null = null;
-    const track = (x: number, y: number): number | null => {
+    const track = (x: number, y: number, scroll: boolean): number | null => {
       const row = phone.querySelector<HTMLElement>(".key-bar-row");
       const bar = phone.querySelector(".key-bar");
       if (carried === null || row === null || bar === null) return null;
       const wasOff = carried.slot === null;
-      const slot = trackCarriedKey(carried, bar, row, barKeys(), x, y);
+      const slot = trackCarriedKey(carried, bar, row, barKeys(), { x, y, scroll });
       if ((slot === null) !== wasOff) setDrag((current) => current === null ? current : { ...current, off: slot === null });
       return slot;
     };
@@ -137,20 +168,20 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
         const barItem = phone.contains(target) ? barItemAt(target) : null;
         return barItem === null ? null : { id: keyBarItemId(barItem.item), element: barItem.key };
       },
-      onLift: ({ id, element }) => {
+      onLift: ({ id, element }, x) => {
         const row = phone.querySelector<HTMLElement>(".key-bar-row");
         if (row === null) return;
         const keys = barKeys();
         const source = keys[live.current.items.findIndex((item) => keyBarItemId(item) === id)] ?? null;
-        carried = carryKey(row, keys, source, element);
+        carried = carryKey(row, keys, source, element, x);
         root.dataset["dragging"] = "";
         setPicked(null);
         setNote(null);
         setDrag({ id, onBar: source !== null, off: true });
       },
-      onMove: (_key, x, y) => { track(x, y); },
+      onMove: (_key, x, y) => { track(x, y, true); },
       onDrop: ({ id }, x, y) => {
-        const slot = track(x, y);
+        const slot = track(x, y, false);
         const wasOnBar = carried?.source != null;
         settle();
         const item = itemOf(id);
@@ -188,15 +219,10 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
       const id = keyBarItemId(barItem.item);
       const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
       if (step !== 0 && event.shiftKey) {
-        focusNext.current = id;
-        live.current.apply({ type: "shift", id, by: step });
+        if (live.current.apply({ type: "shift", id, by: step })) focusNext.current = id;
       } else if (step !== 0) barKeys()[barItem.index + step]?.focus();
-      else if (event.key === "Delete" || event.key === "Backspace") {
-        const neighbour = live.current.items[barItem.index + 1] ?? live.current.items[barItem.index - 1];
-        // with no key left, the focus goes to Undo
-        focusNext.current = neighbour === undefined ? "" : keyBarItemId(neighbour);
-        live.current.apply({ type: "remove", id });
-      } else return;
+      else if (event.key === "Delete" || event.key === "Backspace") live.current.remove(id);
+      else return;
       event.preventDefault();
     };
     phone.addEventListener("click", onClick, true);
@@ -222,7 +248,8 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
 
   return (
     <div className="key-bar-settings key-bar-editor" ref={rootRef}>
-      <KeyBarPalette onBar={onBar} mine={ownKeys(settings)} full={full} carried={drag?.id ?? null}
+      <KeyBarPalette onBar={onBar} mine={mine} full={full} carried={drag?.id ?? null}
+        canCreate={mine.length < KEY_BAR_OWN_MAX} onCreateRefused={() => setNote(t("My keys is full. Delete a key to make a new one."))}
         onToggle={(item) => { if (onBar.has(keyBarItemId(item))) apply({ type: "remove", id: keyBarItemId(item) }); else place(item, items.length); }}
         onForget={(id) => { apply({ type: "forget", id }); }} onCreate={(item) => place(item, items.length)}>
         {children}
@@ -233,10 +260,10 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
           {pickedItem !== null && <>
             {tool(t("Move {name} left", { name: pickedName }), ChevronLeft, pickedIndex === 0, () => apply({ type: "shift", id: picked!, by: -1 }))}
             {tool(t("Move {name} right", { name: pickedName }), ChevronRight, pickedIndex === items.length - 1, () => apply({ type: "shift", id: picked!, by: 1 }))}
-            {tool(t("Remove {name}", { name: pickedName }), Trash2, false, () => apply({ type: "remove", id: picked! }))}
+            {tool(t("Remove {name}", { name: pickedName }), Trash2, false, () => remove(picked!))}
           </>}
           <span className="key-bar-editor-tools-rule" aria-hidden="true" />
-          {tool(t("Undo"), Undo2, undo.length === 0, undoLast, undoRef)}
+          {tool(t("Undo"), Undo2, !undoable, undoLast, undoRef)}
           {tool(t("Restore defaults"), RotateCcw, layout === "full", () => apply({ type: "reset" }))}
         </div>
         <div className="key-bar-editor-phone" ref={phoneRef} role="group" aria-label={t("Key bar preview")} aria-describedby={hintId}>
@@ -244,11 +271,11 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
             <span className="key-bar-editor-prompt">~ $</span>
             {drag?.onBar && <span className="key-bar-editor-drop" data-active={drag.off || undefined}><Trash2 aria-hidden="true" />{t("Drop here to take it off the bar")}</span>}
           </div>
-          <KeyBar items={items} modifiers={NO_STICKY_MODIFIERS} onKey={nothing} onToggleModifier={nothing}
-            directTyping={direct} onToggleDirect={nothing} onPaste={nothing} onToggleKeyboard={nothing}
-            {...(direct && settings.terminalAttachButton ? { onAttach: noAttach } : {})}
-            floating={layout === "lean"} lineSwitch={layout === "custom"}
-            mic={direct ? <span className="key-bar-mic"><span className="voice-mic-wrap"><button type="button" className="voice-mic" aria-label={t("Microphone")}><Mic aria-hidden="true" /></button></span></span> : undefined} />
+          <KeyBar items={items} modifiers={NO_STICKY_MODIFIERS} onKey={nothing} onToggleModifier={nothing} onText={nothing}
+            {...(touch ? { directTyping: direct, onToggleDirect: nothing, onPaste: nothing, onToggleKeyboard: nothing } : {})}
+            {...(touch && direct && settings.terminalAttachButton ? { onAttach: noAttach } : {})}
+            floating={touch && layout === "lean"} lineSwitch={layout === "custom"}
+            mic={touch && direct && wantsVoiceInput(settings.voiceInput, "terminal", false) ? <span className="key-bar-mic"><span className="voice-mic-wrap"><button type="button" className="voice-mic" aria-label={t("Microphone")}><Mic aria-hidden="true" /></button></span></span> : undefined} />
           <p id={hintId} hidden>{t("Arrow keys choose a key, Shift with an arrow moves it, and Delete takes it off the bar.")}</p>
         </div>
       </div>

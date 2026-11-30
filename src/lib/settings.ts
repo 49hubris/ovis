@@ -752,6 +752,8 @@ export const TERMINAL_FOLD_KEY_BAR_STORAGE_KEY = "ovis:terminal-fold-key-bar";
  * without them. The main record keeps the plain keys and modifiers as that older code's mirror.
  */
 export const KEY_BAR_STORAGE_KEY = "ovis:key-bar";
+/** the person's own keys, under a key a build from before them never writes: its save of the key bar record cannot drop them */
+export const KEY_BAR_OWN_STORAGE_KEY = "ovis:key-bar-own";
 export const CHAT_KEY_ROW_STORAGE_KEY = "ovis:chat-key-row";
 export const TERMINAL_DOUBLE_TAP_PASTE_STORAGE_KEY = "ovis:terminal-double-tap-paste";
 export const KEY_BAR_HAPTICS_STORAGE_KEY = "ovis:key-bar-haptics";
@@ -782,10 +784,11 @@ function plainKeyBarItems(items: readonly KeyBarItem[]): KeyBarItem[] {
  * The main record's plain keys differ from the mirror this code wrote: an older tab edited the bar, and its edit wins.
  * A bar not saved since the History key came (no `history` mark) that is one of the fixed layouts gets it (withHistoryKey).
  */
-function readKeyBar(fallback: Pick<Settings, "keyBarItems" | "keyBarCustomItems" | "keyBarOwnKeys">): Pick<Settings, "keyBarItems" | "keyBarCustomItems" | "keyBarOwnKeys"> {
+function readKeyBar(fallback: Pick<Settings, "keyBarItems" | "keyBarCustomItems">): Pick<Settings, "keyBarItems" | "keyBarCustomItems" | "keyBarOwnKeys"> {
+  const keyBarOwnKeys = sanitizeKeyBarItems(readStorageJson(KEY_BAR_OWN_STORAGE_KEY), []);
   const stored = readStorageJson(KEY_BAR_STORAGE_KEY);
-  if (typeof stored !== "object" || stored === null || !Array.isArray((stored as { items?: unknown }).items)) return { ...fallback, keyBarItems: withHistoryKey(fallback.keyBarItems) };
-  const { keyBarItems, keyBarCustomItems, keyBarOwnKeys } = sanitizeSettings({ keyBarItems: (stored as { items: unknown }).items, keyBarCustomItems: (stored as { custom?: unknown }).custom, keyBarOwnKeys: (stored as { own?: unknown }).own });
+  if (typeof stored !== "object" || stored === null || !Array.isArray((stored as { items?: unknown }).items)) return { ...fallback, keyBarItems: withHistoryKey(fallback.keyBarItems), keyBarOwnKeys };
+  const { keyBarItems, keyBarCustomItems } = sanitizeSettings({ keyBarItems: (stored as { items: unknown }).items, keyBarCustomItems: (stored as { custom?: unknown }).custom });
   const marked = (stored as { history?: unknown }).history === true;
   const mirror = plainKeyBarItems(keyBarItems);
   const items = JSON.stringify(mirror) !== JSON.stringify(plainKeyBarItems(fallback.keyBarItems)) ? fallback.keyBarItems : keyBarItems;
@@ -855,6 +858,7 @@ const SEPARATE_STORAGE_KEYS: readonly (readonly [keyof Settings, string])[] = [
   ["terminalAttachButton", TERMINAL_ATTACH_BUTTON_STORAGE_KEY],
   ["terminalKeyboardOnRequest", TERMINAL_KEYBOARD_ON_REQUEST_STORAGE_KEY],
   ["terminalFoldKeyBar", TERMINAL_FOLD_KEY_BAR_STORAGE_KEY],
+  ["keyBarOwnKeys", KEY_BAR_OWN_STORAGE_KEY],
   ["chatKeyRow", CHAT_KEY_ROW_STORAGE_KEY],
   ["terminalDoubleTapPaste", TERMINAL_DOUBLE_TAP_PASTE_STORAGE_KEY],
   ["keyBarHaptics", KEY_BAR_HAPTICS_STORAGE_KEY],
@@ -950,10 +954,9 @@ export function saveSettings(settings: Settings): boolean {
     // the earlier key's true would come back under a reset to null
     if (window.localStorage.getItem(LEGACY_TERMINAL_IMAGES_STORAGE_KEY) !== null) window.localStorage.removeItem(LEGACY_TERMINAL_IMAGES_STORAGE_KEY);
     window.localStorage.setItem(ENTER_SENDS_STORAGE_KEY, JSON.stringify(mirrored.enterSends));
-    window.localStorage.setItem(KEY_BAR_STORAGE_KEY, JSON.stringify({ items: mirrored.keyBarItems, custom: mirrored.keyBarCustomItems, own: mirrored.keyBarOwnKeys, history: true }));
+    window.localStorage.setItem(KEY_BAR_STORAGE_KEY, JSON.stringify({ items: mirrored.keyBarItems, custom: mirrored.keyBarCustomItems, history: true }));
     main["keyBarItems"] = plainKeyBarItems(mirrored.keyBarItems);
     delete main["keyBarCustomItems"];
-    delete main["keyBarOwnKeys"];
     window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(main));
     return true;
   } catch {
