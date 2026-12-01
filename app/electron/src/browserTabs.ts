@@ -78,7 +78,7 @@ export interface BrowserTab {
   owner: string | null;
 }
 
-/** the downloads of this run of the app, of both profiles */
+/** the files of this run of the app, of both profiles */
 const results = new BrowserResults();
 
 export interface BrowserBounds {
@@ -177,14 +177,18 @@ export class BrowserTabs {
     return null;
   }
 
-  /** the downloads of this run of the app, newest first */
+  /** the files of this run of the app, newest first */
   results(): BrowserResult[] {
     return results.list();
   }
 
-  /** where a finished download was kept, for the person to see in its folder (main never opens it) */
+  /** where a finished result was kept, for the person to see in its folder (main never opens it) */
   resultPath(id: string): string | null {
     return results.path(id);
+  }
+
+  async keepScreenshot(id: number, data: string, format: unknown): Promise<void> {
+    if (await results.keepScreenshot(join(this.downloads, "screenshots"), id, data, format)) this.tell();
   }
 
   list(): BrowserTab[] {

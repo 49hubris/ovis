@@ -182,6 +182,25 @@ describe.skipIf(!linux)("the built-in browser's agent endpoint in Electron", () 
     }
   }, 60_000);
 
+  it("lists the exact image a Playwright screenshot returned as a finished tab result", async () => {
+    const browser = await connect(tokens.a);
+    try {
+      const page = await browser.contexts()[0]!.newPage();
+      await page.goto(`http://a.localhost:${site.port}/form`);
+      const tab = (await tabIds()).at(-1);
+      expect(tab).toBeNumber();
+      const screenshot = await page.screenshot({ type: "jpeg" });
+      run.stdin.write("results\n");
+      const results = JSON.parse((await until("RESULTS ")).slice("RESULTS ".length)) as { path: string }[];
+      await until("DONE results");
+      expect(results).toMatchObject([{ kind: "screenshot", profile: "agent", tab, done: true, bytes: screenshot.length, name: expect.stringMatching(/\.jpg$/) }]);
+      expect(readFileSync(results[0]!.path).equals(screenshot)).toBe(true);
+      await page.close();
+    } finally {
+      await browser.close();
+    }
+  }, 60_000);
+
   it("shares a website's sign-in within a launch, never with another launch", async () => {
     const [a, b] = [await connect(tokens.a), await connect(tokens.b)];
     const profile = `http://a.localhost:${site.port}/profile`;

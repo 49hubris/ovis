@@ -406,7 +406,12 @@ class CdpClient {
     if (this.disposed) throw new Error("The connection ended.");
     if (typeof tab === "string") throw new Error(tab);
     const run = () => tab.contents.debugger.sendCommand(command.method, command.params ?? {}, sessionId) as Promise<object>;
-    return command.method.startsWith("Input.") ? this.tabs.asAgentInput(id, run) : run();
+    if (command.method.startsWith("Input.")) return this.tabs.asAgentInput(id, run);
+    const result = await run();
+    if (command.method === "Page.captureScreenshot" && "data" in result && typeof result.data === "string") {
+      await this.tabs.keepScreenshot(id, result.data, command.params?.["format"]);
+    }
+    return result;
   }
 }
 

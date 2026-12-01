@@ -18,6 +18,7 @@ void app.whenReady().then(async () => {
     if (command === "hold") tabs.hold(Number(id), true);
     if (command === "release") tabs.hold(Number(id), false);
     if (command === "list") console.log(`TABS ${JSON.stringify(tabs.list())}`);
+    if (command === "results") console.log(`RESULTS ${JSON.stringify(tabs.results().map((result) => ({ ...result, path: tabs.resultPath(result.id) })))}`);
     if (command === "window") {
       // the Ovis window's own target id, which an agent's tab session must never reach
       if (!window.webContents.debugger.isAttached()) window.webContents.debugger.attach("1.3");
