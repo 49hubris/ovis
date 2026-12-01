@@ -69,7 +69,7 @@ interface Bridge {
   open?(url: string): Promise<number | null>;
   show?(id: number, bounds: BrowserBounds): void;
   hide?(): void;
-  freeze?(): Promise<unknown>;
+  freeze?(id: number): Promise<unknown>;
   agentPanes?(): Promise<unknown>;
   navigate?(id: number, url: string): Promise<boolean>;
   go?(id: number, step: "back" | "forward" | "reload" | "stop"): void;
@@ -233,14 +233,14 @@ export function hideBrowserTab(): void {
   bridge()?.hide?.();
 }
 
-/** Steps the shown tab aside, with a picture of it as it was (a PNG data URL), or null when the app has none. */
-export async function freezeBrowserTab(): Promise<string | null> {
+/** Steps the shown tab aside; returns its PNG data URL only if it matches the requested tab and can be pictured. */
+export async function freezeBrowserTab(id: number): Promise<string | null> {
   const found = bridge();
   if (typeof found?.freeze !== "function") {
     found?.hide?.();
     return null;
   }
-  const picture = await found.freeze().catch(() => null);
+  const picture = await found.freeze(id).catch(() => null);
   return typeof picture === "string" && picture.startsWith("data:image/png;base64,") ? picture : null;
 }
 

@@ -53,6 +53,7 @@ function standInBridge(): void {
     show: (id: number, bounds: { x: number; y: number; width: number; height: number }) => {
       state.calls.push(["show", id, bounds]);
       const view = drawn();
+      view.dataset["tabId"] = String(id);
       Object.assign(view.style, { display: "block", left: `${bounds.x}px`, top: `${bounds.y}px`, width: `${bounds.width}px`, height: `${bounds.height}px` });
       view.textContent = state.tabs.find((entry) => entry.id === id)?.title ?? "";
     },
@@ -62,10 +63,13 @@ function standInBridge(): void {
       if (view) view.style.display = "none";
     },
     // steps the tab aside with its picture as it was (a 1 px PNG stands in)
-    freeze: async () => {
+    freeze: async (id: number) => {
       state.calls.push(["hide"]);
       const view = document.getElementById("stand-in-view");
-      if (view) view.style.display = "none";
+      if (!view) return null;
+      const matches = view.style.display !== "none" && view.dataset["tabId"] === String(id);
+      view.style.display = "none";
+      if (!matches) return null;
       return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
     },
     close: (id: number) => { state.calls.push(["close", id]); state.tabs = state.tabs.filter((entry) => entry.id !== id); emit(); },

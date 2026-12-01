@@ -165,7 +165,7 @@ describe("BrowserPanel tab placement", () => {
       show: (id: number) => asked.push(["show", id]),
       hide: () => asked.push(["hide"]),
       hold: (id: number, held: boolean) => asked.push(["hold", id, held]),
-      freeze: async () => { asked.push(["freeze"]); return "data:image/png;base64,AAAA"; },
+      freeze: async (id: number) => { asked.push(["freeze", id]); return "data:image/png;base64,AAAA"; },
     });
   });
 
@@ -195,7 +195,14 @@ describe("BrowserPanel tab placement", () => {
     asked = [];
     await renderPanel({ ...baseProps, covered: true });
     // freeze() pictures the shown tab and hides it itself: a hide first would leave it nothing to picture
-    expect(asked).toEqual([["freeze"]]);
+    expect(asked).toEqual([["freeze", TAB.id]]);
     expect(page.one(".browser-panel-still").getAttribute("src")).toBe("data:image/png;base64,AAAA");
+  });
+
+  it("asks for the newly selected tab when switching under a cover", async () => {
+    await renderPanel({ ...baseProps, covered: true });
+    asked = [];
+    await renderPanel({ ...baseProps, tab: heldTab, covered: true });
+    expect(asked).toContainEqual(["freeze", heldTab.id]);
   });
 });

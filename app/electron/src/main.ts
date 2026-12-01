@@ -951,7 +951,7 @@ if (!app.requestSingleInstanceLock()) {
     if (tabs && tab !== null && numbers) tabs.show(tab, box as BrowserBounds);
   });
   ipcMain.on("ovis:tabs-hide", (event) => browserFor(event)?.hide());
-  ipcMain.handle("ovis:tabs-freeze", (event) => browserFor(event)?.freeze() ?? null);
+  ipcMain.handle("ovis:tabs-freeze", (event, id: unknown) => browserFor(event)?.freeze(tabId(id)) ?? null);
   ipcMain.on("ovis:tabs-showable", (event, showable: unknown) => { if (serverPage(event.senderFrame)) tabsShowable = showable === true; });
   ipcMain.handle("ovis:tabs-thumbnail", (event, id: unknown) => {
     const tab = tabId(id);

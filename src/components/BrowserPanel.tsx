@@ -48,7 +48,7 @@ export function BrowserPanel({ tab, onOpened, onClose, canPick = false, onPicked
     const place = body.current;
     if (id !== null && aside && place !== null) {
       let current = true;
-      void freezeBrowserTab().then((picture) => { if (current && picture !== null) setStill({ id, picture }); });
+      void freezeBrowserTab(id).then((picture) => { if (current && picture !== null) setStill({ id, picture }); });
       return () => { current = false; };
     }
     if (id === null || place === null) {

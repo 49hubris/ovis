@@ -249,12 +249,11 @@ export class BrowserTabs {
   }
 
   /**
-   * Steps the shown tab aside for something of the page over its place (a dialog, a menu), with a picture of it as it was
-   * for the page to show meanwhile: taken first, so the page's menu is under the tab only for that moment. A show or hide
-   * asked for while the picture is taken wins.
+   * Steps the shown tab aside for a dialog or menu. Only picture it if it is the tab the page asked for.
+   * A show or hide asked for while the picture is taken wins.
    */
-  async freeze(): Promise<string | null> {
-    const tab = this.shown === null ? undefined : this.tabs.get(this.shown);
+  async freeze(id: number | null): Promise<string | null> {
+    const tab = id !== null && this.shown === id ? this.tabs.get(id) : undefined;
     if (!tab) {
       this.hide();
       return null;
