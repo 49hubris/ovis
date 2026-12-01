@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppWindow, Ban, ExternalLink as ExternalLinkIcon, Globe, Wrench } from "lucide-react";
 
 import { WEB_LINK_TARGETS } from "../lib/webPanel.ts";
@@ -26,7 +26,19 @@ export function BrowserPage() {
   const local = useMachineId() === "local";
   // the tool Apply gives every agent at once (each row still changes and resets alone)
   const [every, setEvery] = useState<BrowserToolId | "none" | "">("");
-  const offered = BROWSER_TOOL_IDS.filter((tool) => tool !== BUILT_IN_BROWSER_TOOL || (settings.builtInBrowser && builtInBrowserForAgents()));
+  const offersBuiltIn = settings.builtInBrowser && builtInBrowserForAgents();
+  const offered = BROWSER_TOOL_IDS.filter((tool) => tool !== BUILT_IN_BROWSER_TOOL || offersBuiltIn);
+  const filledOnOpen = useRef(false);
+  useEffect(() => {
+    if (filledOnOpen.current || !local || !offersBuiltIn) return;
+    filledOnOpen.current = true;
+    // Installations that already had the browser on never passed through the toggle.
+    if (BROWSER_TOOL_AGENTS.some((agent) => settings.agentBrowserTools[agent] === undefined)) {
+      update((current) => ({
+        agentBrowserTools: withBuiltInBrowserTool(current.agentBrowserTools, current.builtInBrowser),
+      }));
+    }
+  }, [local, offersBuiltIn, settings.agentBrowserTools, update]);
   const bulkChoice = every === "none" || (every !== "" && offered.includes(every)) ? every : "";
   return <SettingsBare.Provider value="rows">
     <SettingsGroup section="links">

@@ -20,17 +20,20 @@ async function row({ newContext, baseUrl: origin, evidence }: DemoBrowserSession
   const dialog = page.getByRole("dialog").first();
   await dialog.getByRole("tab", { name: "브라우저", exact: true }).click();
   const select = dialog.getByRole("combobox", { name: "Claude Code", exact: true });
+  const codex = dialog.getByRole("combobox", { name: "Codex", exact: true });
+  const copilot = dialog.getByRole("combobox", { name: "GitHub Copilot", exact: true });
   await select.scrollIntoViewIfNeeded();
   const options = await select.locator("option").evaluateAll((all) => all.map((option) => option.textContent + ((option as HTMLOptionElement).disabled ? " (disabled)" : "")));
   if (shot !== null) {
-    await select.selectOption("ovis");
+    assert.deepEqual(await Promise.all([select.inputValue(), codex.inputValue(), copilot.inputValue()]),
+      ["ovis", "playwright", "ovis"], "opening Browser fills unset tools on an already-enabled desktop");
     const description = await select.evaluate((element) => document.getElementById(element.getAttribute("aria-describedby") ?? "")?.textContent);
     assert.match(description ?? "", /에이전트가 이 앱의 내장 브라우저에서 자기 탭을 씁니다\./);
     if (evidence !== null) await page.screenshot({ path: join(evidence, shot) });
+    await copilot.selectOption("");
+    assert.equal(await copilot.inputValue(), "", "clearing a choice while the page is open does not immediately refill it");
   }
   if (bridge && agentTools && settings["builtInBrowser"] === false && settings["agentBrowserTools"] === undefined) {
-    const codex = dialog.getByRole("combobox", { name: "Codex", exact: true });
-    const copilot = dialog.getByRole("combobox", { name: "GitHub Copilot", exact: true });
     const all = dialog.getByRole("combobox", { name: "모든 에이전트에 브라우저 도구", exact: true });
     assert.equal(await all.locator('option[value="ovis"]').count(), 0, "the bulk tool cannot choose the built-in browser while off");
     await codex.selectOption("playwright");
@@ -52,6 +55,6 @@ await withDemoBrowser({ tempPrefix: "ovis-agent-browser-tool-demo-", prefix: "/"
   assert.ok(!(await row(session, { builtInBrowser: true }, true, null, false)).includes("Ovis 내장 브라우저"), "a desktop app that cannot let agents in (Windows) does not offer it");
   assert.ok(!(await row(session, { builtInBrowser: true, agentBrowserTools: { claude: "ovis" } }, true, null, false)).includes("Ovis 내장 브라우저"), "a choice saved before is not offered where agents cannot be let in");
   assert.ok(!(await row(session, { builtInBrowser: false, agentBrowserTools: { claude: "ovis" } }, true, null)).includes("Ovis 내장 브라우저"), "nor with the setting off");
-  assert.ok((await row(session, { builtInBrowser: true }, true, "agent-built-in-browser-tool-1280-light.png")).includes("Ovis 내장 브라우저"), "the desktop app with the setting on offers it");
+  assert.ok((await row(session, { builtInBrowser: true, agentBrowserTools: { codex: "playwright" } }, true, "agent-built-in-browser-tool-1280-light.png")).includes("Ovis 내장 브라우저"), "the desktop app with the setting on offers it");
 });
 console.log("agent built-in browser tool demo regression passed");
