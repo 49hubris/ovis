@@ -1,6 +1,6 @@
 /** The core and its terminals keep running, as for every hc client. */
 import { app, autoUpdater as squirrel, BrowserWindow, ipcMain, Menu, nativeImage, Notification, powerMonitor, powerSaveBlocker, session, shell, Tray, type MenuItemConstructorOptions } from "electron";
-import { accessSync, appendFileSync, constants, existsSync, mkdirSync, readFileSync, rmSync, watch, type FSWatcher, type WriteStream } from "node:fs";
+import { accessSync, appendFileSync, constants, existsSync, mkdirSync, readFileSync, rmSync, watchFile, type WriteStream } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
@@ -100,7 +100,7 @@ let browser: BrowserTabs | null = null;
 let browserPort: number | null = null;
 /** whether the server's page can show a built-in browser tab now (a wide window, not in a mode): it says so on each change */
 let tabsShowable = false;
-let stateWatch: FSWatcher | null = null;
+let stateWatched = false;
 /** the agents' way into it (browserBroker.ts), open only while it is on; none where there is no local-only socket (Windows) */
 const brokerSocket = brokerPath(app.getPath("userData"), process.platform);
 const broker = brokerSocket === null ? null : new BrowserBroker(() => browser, join(stateDir, BROWSER_TOKENS_DIR), brokerSocket);
@@ -199,18 +199,20 @@ function updateBrowser(): void {
   if (was !== (browser !== null)) tellBrowser();
 }
 
-const STATE_FILES = ["preferences.json", "address-pcs.json"];
+/** how often the files the built-in browser follows are looked at again */
+const STATE_POLL_MS = 1000;
 
+/**
+ * Each document is saved as a temporary file renamed over it (server/state-document.ts), which a folder watch on macOS
+ * did not report for a minute and more: the two files are looked at by their own stat instead, which sees the rename.
+ */
 function watchState(): void {
-  if (stateWatch) return;
-  try {
-    stateWatch = watch(stateDir, (_event, name) => {
-      // a document is saved as a temporary file renamed over it (server/state-document.ts), and macOS may name only the
-      // temporary one (preferences.json.<pid>.<random>.tmp): missed, the change would wait for the next save to be seen
-      if (name === null || STATE_FILES.some((file) => name === file || name.startsWith(`${file}.`))) updateBrowser();
+  if (stateWatched) return;
+  stateWatched = true;
+  for (const file of ["preferences.json", "address-pcs.json"]) {
+    watchFile(join(stateDir, file), { interval: STATE_POLL_MS }, (now, before) => {
+      if (now.mtimeMs !== before.mtimeMs || now.ino !== before.ino) updateBrowser();
     });
-  } catch (error) {
-    console.error(`Watching ${stateDir} failed: ${message(error)}`);
   }
 }
 
