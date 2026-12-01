@@ -6,7 +6,7 @@
  * browser's own debugging protocol is reachable from it.
  */
 import { createServer, type Server, type Socket } from "node:net";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import { BROWSER_OWNER_FILE, BROWSER_TOKEN_FILE, MAX_BROWSER_LINE, type BrowserAnswer, type BrowserContent, type BrowserRequest } from "../../../shared/browser-broker.ts";
@@ -156,6 +156,9 @@ export class BrowserBroker {
   /** a tool's answer, or the words of why it did nothing */
   private async run(tabs: BrowserTabs, agent: AgentGrant, tool: string, args: Record<string, unknown>): Promise<BrowserContent[] | string> {
     const owner = agent.grant;
+    if (tool === "browser_open" || tool === "browser_tabs") {
+      tabs.closeRevokedGrants((key) => existsSync(join(this.tokensDir, `${key}.token`)));
+    }
     if (tool === "browser_open") {
       if (typeof args["url"] !== "string") return "browser_open needs a url.";
       const id = await tabs.openFor(agent, args["url"]);

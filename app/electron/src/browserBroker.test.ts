@@ -119,6 +119,27 @@ describe.skipIf(!linux)("the built-in browser's agent socket in Electron", () =>
     }
   }, 30_000);
 
+  it("makes room for the next agent after the grant holding all agent tabs is revoked", async () => {
+    const token = join(root, "tokens", "a.token");
+    const url = `http://a.localhost:${site.port}/profile`;
+    const opened: number[] = [];
+    try {
+      for (let n = 0; n < 8; n++) {
+        const answer = await call("a", "browser_open", { url });
+        expect(answer.isError).toBeUndefined();
+        opened.push(JSON.parse(words(answer.content)).id);
+      }
+      expect((await call("b", "browser_open", { url })).isError).toBe(true);
+      rmSync(token);
+      const next = await call("b", "browser_open", { url });
+      expect(next.isError).toBeUndefined();
+      await call("b", "browser_close", { tab: JSON.parse(words(next.content)).id });
+    } finally {
+      writeFileSync(token, tokens.a, { mode: 0o600 });
+      for (const tab of opened) await call("a", "browser_close", { tab });
+    }
+  }, 30_000);
+
   it("lets an agent use only its own tabs, never a password, and not while the person holds the tab", async () => {
     const A = `http://a.localhost:${site.port}`;
     expect(process.platform === "linux" && (statSync(join(root, "socket", "broker.sock")).mode & 0o777)).toBe(0o600);

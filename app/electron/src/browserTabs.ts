@@ -479,6 +479,10 @@ export class BrowserTabs {
     return this.list().filter((tab) => this.tabs.get(tab.id)?.grant === grant);
   }
 
+  closeRevokedGrants(isLive: (grant: string) => boolean): void {
+    for (const tab of this.tabs.values()) if (tab.grant !== null && !isLive(tab.grant)) this.close(tab.id);
+  }
+
   /** A launch's tabs now shown under `pane` (herdr moved its pane): its agent keeps them, a pane given the old id does not. */
   reown(agent: AgentGrant): void {
     let moved = false;
