@@ -7,6 +7,7 @@
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const DEVICES_JA: Record<string, string> = {
+  "Stop": "停止",
   "Online": "オンライン",
   "Sign in to this PC's account.": "この PC のアカウントにサインインしてください。",
   "This PC is in your account.": "この PC はあなたのアカウントに接続されています。",

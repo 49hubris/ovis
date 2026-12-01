@@ -761,7 +761,6 @@ const BASE: Record<string, string> = {
   "Browser": "브라우저",
   "Ovis built-in browser": "Ovis 내장 브라우저",
   "Reload page": "페이지 새로고침",
-  "Stop": "중지",
   "Disconnect": "연결 끊기",
   "Confirm": "확인",
   "Project": "프로젝트",
