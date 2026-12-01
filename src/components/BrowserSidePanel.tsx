@@ -41,15 +41,18 @@ export function BrowserSidePanel({ browser, pane, agentOf, onOpen }: { browser: 
   const users = BROWSER_TOOL_AGENTS.filter((agent) => settings.agentBrowserTools[agent] === BUILT_IN_BROWSER_TOOL).map(agentName);
   // the selected pane's agent told to browse here but started without the tool (before the setting, or from a terminal):
   // its own browser tools are all it has, so the person is told to start a new one rather than wonder why it browses elsewhere
-  const [tooled, setTooled] = useState<string[] | null>(null);
-  const told = pane !== null && pane.agent !== null && isBrowserToolAgent(pane.agent) && settings.agentBrowserTools[pane.agent] === BUILT_IN_BROWSER_TOOL;
+  const [lookup, setLookup] = useState<{ readonly paneId: string; readonly hasTool: boolean } | null>(null);
+  const told = pane !== null && pane.agent !== null && isBrowserToolAgent(pane.agent) && settings.agentBrowserTools[pane.agent] === BUILT_IN_BROWSER_TOOL ? pane : null;
+  const paneId = told?.id;
   useEffect(() => {
-    if (!told) return;
+    if (paneId === undefined) return;
     let current = true;
-    void browserAgentPanes().then((panes) => { if (current) setTooled(panes); });
+    void browserAgentPanes().then((panes) => {
+      if (current) setLookup(panes === null ? null : { paneId, hasTool: panes.includes(paneId) });
+    });
     return () => { current = false; };
-  }, [told, pane?.id, pane?.status, agentTabs.length]);
-  const without = told && tooled !== null && !tooled.includes(pane.id) ? agentName(pane.agent!) : null;
+  }, [paneId, pane?.status, agentTabs.length]);
+  const without = told?.agent != null && lookup?.paneId === told.id && !lookup.hasTool ? agentName(told.agent) : null;
   const results = artifacts.length + browser.results.length;
   const now = Date.now();
   const when = (at: string | null) => formatChatTimestamp(at, now, locale, t);

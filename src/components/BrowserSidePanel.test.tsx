@@ -206,3 +206,19 @@ test("says nothing of it for an agent started with the Ovis browser, or one not 
   await act(async () => {});
   expect(page.container.querySelector('[role="status"]')).toBeNull();
 });
+
+test("does not use the previous pane's browser lookup while the selected pane's lookup is pending", async () => {
+  page.window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ agentBrowserTools: { codex: "ovis" } }));
+  const next = Promise.withResolvers<string[]>();
+  let reply = Promise.resolve<string[]>([]);
+  install({ ...stub(async () => ({ tabs: [], results: [] })), agentPanes: () => reply });
+  const status = () => page.container.querySelector('[role="status"]')?.textContent ?? null;
+  await render({ id: "p1", agent: "codex", status: "idle" });
+  expect(status()).not.toBeNull();
+
+  reply = next.promise;
+  await render({ id: "p2", agent: "codex", status: "idle" });
+  expect(status()).toBeNull();
+  await act(async () => { next.resolve(["p2"]); });
+  expect(status()).toBeNull();
+});
