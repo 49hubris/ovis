@@ -1,0 +1,67 @@
+.browser-side-panel:has(.browser-mirror.is-held) {
+  width: 560px;
+  flex-basis: 560px;
+}
+
+.browser-mirror-pick {
+  min-width: 0;
+  margin: 0 var(--space-1);
+  font-size: var(--fs-xs);
+}
+
+.browser-mirror-screen {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: 80px;
+  background: var(--bg-nav);
+  border: var(--hairline) solid var(--divider);
+  border-radius: var(--radius-sm);
+  cursor: default;
+}
+
+.browser-mirror.is-held .browser-mirror-screen {
+  cursor: pointer;
+  outline: 2px solid var(--accent);
+}
+
+.browser-mirror-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  margin: 0 var(--space-1);
+}
+
+.browser-mirror-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.browser-mirror-stats svg,
+.browser-mirror-control svg {
+  width: 12px;
+  height: 12px;
+}
+
+.browser-mirror-control {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  font-size: var(--fs-xs);
+  border: var(--hairline) solid var(--divider);
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+}
+
+.browser-mirror-control.is-held {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg);
+}

@@ -242,4 +242,8 @@ export const FILES_KO: Record<string, string> = {
   "{agent} is using it": "{agent} · 쓰는 중",
   "An agent is using it": "에이전트가 쓰는 중",
   "Open {name}": "{name} 열기",
+  "External browser": "외부 브라우저",
+  "Waiting for a browser…": "브라우저를 기다리는 중…",
+  "Take control": "조작하기",
+  "Hand back": "돌려주기",
 };

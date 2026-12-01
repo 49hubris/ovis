@@ -4,6 +4,7 @@ import { AppWindow, Download, Globe, Image as ImageIcon, X } from "lucide-react"
 import "./BrowserSidePanel.css";
 
 import { usePaneArtifacts } from "./Artifacts.tsx";
+import { ExternalBrowserMirror, MIRROR_HUB_KEY } from "./ExternalBrowserMirror.tsx";
 import { formatBytes } from "../lib/bridgeProgress.ts";
 import { formatChatTimestamp } from "../lib/chatTimestamp.ts";
 import { browserTabThumbnail, closeBrowserTab, revealBrowserResult, type DesktopBrowser, type DesktopBrowserResult, type DesktopBrowserTab } from "../lib/desktopBrowser.ts";
@@ -42,8 +43,10 @@ export function BrowserSidePanel({ browser, pane, agentOf, onOpen }: { browser: 
   const results = artifacts.length + browser.results.length;
   const now = Date.now();
   const when = (at: string | null) => formatChatTimestamp(at, now, locale, t);
+  const mirrorHub = localStorage.getItem(MIRROR_HUB_KEY);
   return (
     <aside className="browser-side-panel" aria-label={t("Browser panel")}>
+      {mirrorHub !== null && <ExternalBrowserMirror hub={mirrorHub} />}
       <section className="browser-side-section" aria-labelledby="browser-side-results">
         <h2 className="browser-side-heading" id="browser-side-results"><span>{t("Results")}</span><span className="browser-side-count">{results}</span></h2>
         {results === 0
