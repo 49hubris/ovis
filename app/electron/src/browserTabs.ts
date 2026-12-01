@@ -215,7 +215,9 @@ export class BrowserTabs {
     this.tabs.delete(id);
     if (this.shown === id) this.hide();
     if (this.stage && !this.stage.isDestroyed()) this.stage.contentView.removeChildView(tab.view);
-    if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
+    // while the app quits a view can be gone with its contents before their "destroyed" calls this: nothing to close then
+    const contents = tab.view.webContents as Electron.WebContents | undefined;
+    if (contents && !contents.isDestroyed()) contents.close();
     this.tell();
   }
 
