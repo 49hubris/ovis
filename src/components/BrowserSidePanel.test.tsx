@@ -5,6 +5,7 @@ import { openPage, type Page } from "../lib/page.fixture.ts";
 import { BrowserSidePanel, type BrowserSidePanelPane } from "./BrowserSidePanel.tsx";
 import { useDesktopBrowser } from "../lib/desktopBrowser.ts";
 import { SettingsProvider } from "../lib/settings.ts";
+import { SETTINGS_STORAGE_KEY } from "../lib/themeBoot.ts";
 
 let page: Page;
 
@@ -164,4 +165,19 @@ test("asks no pages for a pane that does not run Claude Code", async () => {
   install(stub(async () => view));
   await render({ id: "w1:p2", agent: "codex", status: "working" });
   expect(fetch).not.toHaveBeenCalled();
+});
+
+const emptyTabsLine = () => page.one(".browser-side-section:last-of-type .browser-side-empty").textContent;
+
+test("says where to choose this browser for an agent while no agent is told to use it", async () => {
+  install(stub(async () => ({ tabs: [], results: [] })));
+  await render();
+  expect(emptyTabsLine()).toBe("No agent uses this browser yet: choose Ovis built-in browser as its browser tool in Settings → Agents.");
+});
+
+test("names the agents told to browse here while none has a tab", async () => {
+  page.window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ agentBrowserTools: { claude: "ovis", codex: "playwright" } }));
+  install(stub(async () => ({ tabs: [], results: [] })));
+  await render();
+  expect(emptyTabsLine()).toBe("Claude Code browses here from its next start. Ask it to open a page.");
 });

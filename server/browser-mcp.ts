@@ -7,7 +7,7 @@
 import { lineCall, LineClosed, LineTimeout } from "./line-call.ts";
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { BROWSER_TOOLS, type BrowserAnswer } from "../shared/browser-broker.ts";
+import { BROWSER_INSTRUCTIONS, BROWSER_TOOLS, type BrowserAnswer } from "../shared/browser-broker.ts";
 
 const PROTOCOL = "2025-06-18";
 const CALL_TIMEOUT_MS = 120_000;
@@ -57,7 +57,7 @@ export async function handle(message: Message, options: { socket: string; tokenF
   switch (message.method) {
     case "initialize":
       // the one version this server implements (2025-03-26 would need JSON-RPC batches): a client asking another gets it offered
-      return reply({ protocolVersion: PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "ovis-browser", version: "1" } });
+      return reply({ protocolVersion: PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "ovis-browser", version: "1" }, instructions: BROWSER_INSTRUCTIONS });
     case "ping":
       return reply({});
     case "tools/list":

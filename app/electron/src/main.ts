@@ -199,11 +199,15 @@ function updateBrowser(): void {
   if (was !== (browser !== null)) tellBrowser();
 }
 
+const STATE_FILES = ["preferences.json", "address-pcs.json"];
+
 function watchState(): void {
   if (stateWatch) return;
   try {
     stateWatch = watch(stateDir, (_event, name) => {
-      if (name === null || name === "preferences.json" || name === "address-pcs.json") updateBrowser();
+      // a document is saved as a temporary file renamed over it (server/state-document.ts), and macOS may name only the
+      // temporary one (preferences.json.<pid>.<random>.tmp): missed, the change would wait for the next save to be seen
+      if (name === null || STATE_FILES.some((file) => name === file || name.startsWith(`${file}.`))) updateBrowser();
     });
   } catch (error) {
     console.error(`Watching ${stateDir} failed: ${message(error)}`);
