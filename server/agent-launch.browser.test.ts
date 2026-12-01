@@ -141,6 +141,14 @@ describe("the built-in browser as an agent's browser tool", () => {
     expect(existsSync(other)).toBe(true);
   });
 
+  it("takes back the grant when the launch's MCP config cannot be written", async () => {
+    const { dir, tokensDir } = host(true);
+    writeFileSync(join(dir, "browser tools"), "not a directory");
+    const result = await agentLaunch("p5", { kind: "claude", name: "claude-p5", args: [] }, undefined, undefined, { platform: "linux" });
+    expect(result.agent_started).toBe(false);
+    expect(readdirSync(tokensDir)).toEqual([]);
+  });
+
   it("keeps a token another pane was given while a launch that then failed was waiting", async () => {
     host(true);
     let asked!: () => void;
