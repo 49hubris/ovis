@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, setSystemTime, spyOn } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { join } from "node:path";
 import * as herdr from "./herdr/client.ts";
-import { agentLaunch, forgetBuiltInBrowserToken, keepBuiltInBrowserTokens, moveBuiltInBrowserToken, readBrowserToolSetting, withBrowserTool } from "./agent-launch.ts";
+import * as shellAgent from "./shell-agent.ts";
+import { agentLaunch, builtInBrowserFor, dropBuiltInBrowserLaunch, forgetBuiltInBrowserToken, keepBuiltInBrowserTokens, moveBuiltInBrowserToken, readBrowserToolSetting, withBrowserTool } from "./agent-launch.ts";
 import * as discovery from "./herdr-core/discovery.ts";
 import * as terminalEnv from "./herdr-core/terminal-env.ts";
 import { HcConnection } from "./herdr-core/connection.ts";
@@ -17,16 +18,22 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function host(enabled: boolean, socketAt: string | null | "missing" = "made") {
+const ENDPOINT = "http://127.0.0.1:4321";
+const PLAYWRIGHT = ["npx", "-y", "@playwright/mcp@0.0.86"];
+
+function host(enabled: boolean, doorAt: string | null | "missing" = "made") {
   const dir = mkdtempSync(join(tmpdir(), "ovis-builtin-tool-"));
   dirs.push(dir);
-  // the app's socket stands in as a file where the app would have made it
-  const socket = socketAt === null ? null : join(dir, "broker.sock");
-  if (socketAt === "made") writeFileSync(join(dir, "broker.sock"), "");
+  // the app's endpoint file where the app would have written it while its endpoint is open
+  const door = doorAt === null ? null : join(dir, "cdp.json");
+  if (doorAt === "made") writeFileSync(join(dir, "cdp.json"), JSON.stringify({ port: 4321 }));
   const tokensDir = join(dir, "browser-tokens");
-  readBrowserToolSetting(() => ({ claude: "ovis", codex: "ovis" }), join(dir, "browser tools"), { socket, enabled: () => enabled, tokensDir, command: ["/opt/ovis/ovis-server", "browser-mcp"] });
+  readBrowserToolSetting(() => ({ claude: "ovis", codex: "ovis", omo: "ovis" }), join(dir, "browser tools"), { door, enabled: () => enabled, tokensDir, command: ["/opt/ovis/ovis-server", "browser-cdp"] });
   return { dir, tokensDir };
 }
+
+/** the launch's arguments when Ovis starts `kind` in `pane`, its built-in browser issued as agentLaunch issues it */
+const give = (kind: string, args: string[] | undefined, pane: string) => withBrowserTool(kind, args, "linux", builtInBrowserFor(kind, pane));
 
 /** the token file an agent was given, read from its MCP config */
 function tokenOf(args: string[]): string {
@@ -39,20 +46,23 @@ function tokenOf(args: string[]): string {
 const ownerOf = (token: string) => readFileSync(token.replace(/\.token$/, ".pane"), "utf8");
 
 describe("the built-in browser as an agent's browser tool", () => {
-  it("gives a pane's agent its own token and the app's socket, and takes the token back when the pane goes", () => {
+  it("gives a pane's agent Playwright MCP on the app's endpoint with its own token file, and takes the token back when the pane goes", () => {
     const { dir, tokensDir } = host(true);
-    const args = withBrowserTool("claude", ["--model", "opus"], "linux", "p7")!;
+    const args = give("claude", ["--model", "opus"], "p7")!;
     expect(args.slice(0, 3)).toEqual(["--model", "opus", "--mcp-config"]);
     const token = tokenOf(args);
     expect(token.startsWith(tokensDir)).toBe(true);
     expect(args[3]).toBe(join(dir, "browser tools", `claude-ovis-${token.slice(tokensDir.length + 1, -".token".length)}.json`));
     const config = JSON.parse(readFileSync(args[3]!, "utf8"));
-    expect(config.mcpServers["ovis-browser"]).toEqual({ type: "stdio", command: "/opt/ovis/ovis-server", args: ["browser-mcp", "--socket", join(dir, "broker.sock"), "--token-file", token] });
+    expect(config.mcpServers["ovis-browser"]).toEqual({ type: "stdio", command: "/opt/ovis/ovis-server", args: ["browser-cdp", "--endpoint", ENDPOINT, "--token-file", token, "--", ...PLAYWRIGHT] });
+    // the token itself is in no argument: those are typed into the pane
+    expect(JSON.stringify(config)).not.toContain(readFileSync(token, "utf8"));
+    expect(token.slice(tokensDir.length + 1)).toMatch(/^claude-[0-9a-f]{32}\.token$/);
     if (process.platform !== "win32") expect(statSync(token).mode & 0o777).toBe(0o600);
     expect(readFileSync(token, "utf8")).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(ownerOf(token)).toBe("p7");
     // started anew: a new key, and the old token and its config are gone
-    const again = withBrowserTool("claude", [], "linux", "p7")!;
+    const again = give("claude", [], "p7")!;
     expect(tokenOf(again)).not.toBe(token);
     expect(existsSync(token)).toBe(false);
     expect(existsSync(args[3]!)).toBe(false);
@@ -63,46 +73,44 @@ describe("the built-in browser as an agent's browser tool", () => {
   });
 
   it("passes Codex the same as -c settings", () => {
-    const { dir, tokensDir } = host(true);
-    const args = withBrowserTool("codex", ["--", "do it"], "linux", "p8")!;
+    const { tokensDir } = host(true);
+    const args = give("codex", ["--", "do it"], "p8")!;
     expect(args[0]).toBe("-c");
     expect(args[1]).toBe("mcp_servers.ovis-browser.command='/opt/ovis/ovis-server'");
-    const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    expect(args[3]).toMatch(new RegExp(`^mcp_servers\\.ovis-browser\\.args=\\['browser-mcp','--socket','${escape(join(dir, "broker.sock"))}','--token-file','${escape(tokensDir + sep)}[0-9a-f]{32}\\.token'\\]$`));
+    expect(args[3]).toMatch(new RegExp(`^mcp_servers\\.ovis-browser\\.args=\\['browser-cdp','--endpoint','${ENDPOINT}','--token-file','${tokensDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/codex-[0-9a-f]{32}\\.token','--','npx','-y','@playwright/mcp@0\\.0\\.86'\\]$`));
     expect(args.slice(4)).toEqual(["--", "do it"]);
   });
 
-  it("adds nothing while the setting is off, outside the desktop app, or without a pane", () => {
+  it("adds nothing while the setting is off, outside the desktop app, or for a pane id that is not one", () => {
     // each host's own token folder stays unmade: nothing was issued there, nor next to it
     const off = host(false);
-    expect(withBrowserTool("claude", ["--x"], "linux", "p1")).toEqual(["--x"]);
+    expect(give("claude", ["--x"], "p1")).toEqual(["--x"]);
     const outside = host(true, null);
-    expect(withBrowserTool("claude", ["--x"], "linux", "p1")).toEqual(["--x"]);
-    const paneless = host(true);
-    expect(withBrowserTool("claude", ["--x"], "linux")).toEqual(["--x"]);
-    expect(withBrowserTool("claude", ["--x"], "linux", "../p1")).toEqual(["--x"]);
-    for (const { dir, tokensDir } of [off, outside, paneless]) {
+    expect(give("claude", ["--x"], "p1")).toEqual(["--x"]);
+    const odd = host(true);
+    expect(give("claude", ["--x"], "../p1")).toEqual(["--x"]);
+    for (const { dir, tokensDir } of [off, outside, odd]) {
       expect(existsSync(tokensDir)).toBe(false);
-      expect(readdirSync(dir).filter((name) => name !== "broker.sock")).toEqual([]);
+      expect(readdirSync(dir).filter((name) => name !== "cdp.json")).toEqual([]);
     }
   });
 
-  it("starts the agent without the tool, and writes no token, when the app's socket is not there", () => {
+  it("starts the agent without the tool, and writes no token, when the app's endpoint is not open", () => {
     const { tokensDir } = host(true, "missing");
-    expect(withBrowserTool("claude", ["--model", "opus"], "linux", "p9")).toEqual(["--model", "opus"]);
+    expect(give("claude", ["--model", "opus"], "p9")).toEqual(["--model", "opus"]);
     expect(existsSync(tokensDir)).toBe(false);
   });
 
-  it("gives the first launch the browser tool when the desktop opens its socket just after enable", async () => {
+  it("gives the first launch the browser tool when the desktop opens its endpoint just after enable", async () => {
     const { dir, tokensDir } = host(true, "missing");
-    const socket = join(dir, "broker.sock");
+    const door = join(dir, "cdp.json");
     let opening = false;
     readBrowserToolSetting(() => ({ claude: "ovis" }), join(dir, "browser tools"), {
-      socket, tokensDir, command: ["/opt/ovis/ovis-server", "browser-mcp"],
+      door, tokensDir, command: ["/opt/ovis/ovis-server", "browser-cdp"],
       enabled: () => {
         if (!opening) {
           opening = true;
-          queueMicrotask(() => writeFileSync(socket, ""));
+          queueMicrotask(() => writeFileSync(door, JSON.stringify({ port: 4321 })));
         }
         return true;
       },
@@ -122,14 +130,14 @@ describe("the built-in browser as an agent's browser tool", () => {
   it("takes back the tokens of panes a snapshot no longer lists, but not one issued or moved after it was asked for", () => {
     const { tokensDir } = host(true);
     setSystemTime(new Date(1_000));
-    const kept = tokenOf(withBrowserTool("claude", [], "linux", "kept")!);
-    const gone = tokenOf(withBrowserTool("claude", [], "linux", "gone")!);
-    const moving = tokenOf(withBrowserTool("claude", [], "linux", "moving")!);
+    const kept = tokenOf(give("claude", [], "kept")!);
+    const gone = tokenOf(give("claude", [], "gone")!);
+    const moving = tokenOf(give("claude", [], "moving")!);
     writeFileSync(join(tokensDir, "nobody.token"), "x".repeat(43));
     setSystemTime(new Date(2_000));
     const askedAt = Date.now();
     // in the same millisecond as the asking, and later: newer than the snapshot
-    const late = tokenOf(withBrowserTool("claude", [], "linux", "late")!);
+    const late = tokenOf(give("claude", [], "late")!);
     moveBuiltInBrowserToken("moving", "moved");
     keepBuiltInBrowserTokens(new Set(["kept"]), askedAt);
     expect([existsSync(kept), existsSync(gone), existsSync(late), existsSync(moving), existsSync(join(tokensDir, "nobody.token"))]).toEqual([true, false, true, true, false]);
@@ -149,10 +157,10 @@ describe("the built-in browser as an agent's browser tool", () => {
 
   it("keeps a moved pane's agent on its token, so a later pane given the old id never meets it", () => {
     host(true);
-    const moved = tokenOf(withBrowserTool("claude", [], "linux", "w1-p1")!);
+    const moved = tokenOf(give("claude", [], "w1-p1")!);
     moveBuiltInBrowserToken("w1-p1", "w2-p1");
     expect(ownerOf(moved)).toBe("w2-p1");
-    const reused = tokenOf(withBrowserTool("claude", [], "linux", "w1-p1")!);
+    const reused = tokenOf(give("claude", [], "w1-p1")!);
     expect(reused).not.toBe(moved);
     expect([existsSync(moved), ownerOf(reused)]).toEqual([true, "w1-p1"]);
     keepBuiltInBrowserTokens(new Set(["w2-p1", "w1-p1"]), Date.now() + 1000);
@@ -161,7 +169,7 @@ describe("the built-in browser as an agent's browser tool", () => {
 
   it("takes back the token of an agent that did not start, and only that one", async () => {
     const { tokensDir } = host(true);
-    const other = tokenOf(withBrowserTool("claude", [], "linux", "other")!);
+    const other = tokenOf(give("claude", [], "other")!);
     const start = spyOn(herdr, "agentStart").mockImplementation(async () => { throw new herdr.HerdrError("agent_start_failed", "no"); });
     try {
       const result = await agentLaunch("p5", { kind: "claude", name: "claude-p5", args: [] }, undefined, undefined, { platform: "linux" });
@@ -175,7 +183,7 @@ describe("the built-in browser as an agent's browser tool", () => {
 
   it("takes back only the destination's browser grant when a move cannot start its agent", async () => {
     const { dir, tokensDir } = host(true);
-    withBrowserTool("claude", [], "linux", "source");
+    give("claude", [], "source");
     const spies = [
       spyOn(discovery, "findHc").mockResolvedValue({ bin: "unused", version: "test" }),
       spyOn(terminalEnv, "userTerminalEnv").mockResolvedValue({}),
@@ -234,12 +242,76 @@ describe("the built-in browser as an agent's browser tool", () => {
       expect(issued).toHaveLength(1);
       keepBuiltInBrowserTokens(new Set(), Date.now() + 1);
       expect(readdirSync(tokensDir).filter((name) => name.endsWith(".token"))).toEqual(issued);
-      meanwhile = tokenOf(withBrowserTool("claude", [], "linux", "other")!);
+      meanwhile = tokenOf(give("claude", [], "other")!);
       answer();
       expect((await launching).agent_started).toBe(false);
     } finally {
       start.mockRestore();
     }
     expect(existsSync(meanwhile)).toBe(true);
+  });
+
+  it("hands an agent Ovis types the start of the endpoint and its token file, never the token", async () => {
+    host(true);
+    let given: Parameters<typeof herdr.agentStart>[0] | undefined;
+    const start = spyOn(herdr, "agentStart").mockImplementation(async (options) => { given = options; return {}; });
+    try {
+      expect((await agentLaunch("p6", { kind: "claude", name: "claude-p6", args: [] }, undefined, undefined, { platform: "linux" })).agent_started).toBe(true);
+    } finally {
+      start.mockRestore();
+    }
+    expect(given?.browserDoor?.url).toBe(ENDPOINT);
+    expect(given?.args).toContain("--mcp-config");
+    expect(ownerOf(given!.browserDoor!.tokenFile)).toBe("p6");
+    expect(JSON.stringify(given)).not.toContain(readFileSync(given!.browserDoor!.tokenFile, "utf8"));
+  });
+
+  it("gives OmO the endpoint alone (no MCP server on its command line), and an agent it was not chosen for nothing", () => {
+    const { tokensDir } = host(true);
+    const omo = builtInBrowserFor("omo", "p3")!;
+    expect(omo.url).toBe(ENDPOINT);
+    expect(ownerOf(omo.tokenFile)).toBe("p3");
+    expect(withBrowserTool("omo", ["--x"], "linux", omo)).toEqual(["--x"]);
+    expect(builtInBrowserFor("copilot", "p4")).toBeNull();
+    expect(readdirSync(tokensDir).filter((name) => name.endsWith(".token"))).toEqual([omo.tokenFile.slice(tokensDir.length + 1)]);
+  });
+
+  it("holds a child's token without a pane until its pane is made, and drops it when the start fails", () => {
+    const { tokensDir } = host(true);
+    const child = builtInBrowserFor("codex", null)!;
+    expect(existsSync(child.tokenFile)).toBe(true);
+    expect(readdirSync(tokensDir).filter((name) => name.endsWith(".pane"))).toEqual([]);
+    // a snapshot asked for before it was issued does not take it
+    keepBuiltInBrowserTokens(new Set(), Date.now() - 1);
+    expect(existsSync(child.tokenFile)).toBe(true);
+    child.bind("c9");
+    expect(ownerOf(child.tokenFile)).toBe("c9");
+    const failed = builtInBrowserFor("codex", null)!;
+    dropBuiltInBrowserLaunch(failed.key);
+    expect(existsSync(failed.tokenFile)).toBe(false);
+  });
+
+  it("gives an OmO started with the agent tools off the built-in browser by an extension of its own, and takes both back when it does not start", async () => {
+    const { tokensDir } = host(true);
+    const started = spyOn(shellAgent, "startShellAgent").mockResolvedValueOnce(null).mockRejectedValueOnce(new Error("no"));
+    try {
+      expect((await agentLaunch("p2", { kind: "omo", args: ["--model", "x"] }, undefined, undefined, { platform: "linux" })).agent_started).toBe(true);
+      const [, , args, options] = started.mock.calls[0]!;
+      expect(args?.[0]).toBe("-e");
+      expect(args?.slice(2)).toEqual(["--model", "x"]);
+      const registered: [string, { args: string[] }][] = [];
+      const { default: extension } = await import(args![1]!) as { default: (pi: unknown) => void };
+      extension({ registerMcpServer: (name: string, config: { args: string[] }) => registered.push([name, config]) });
+      expect(registered.map(([name]) => name)).toEqual(["ovis-browser"]);
+      expect(registered[0]![1].args.slice(0, 3)).toEqual(["browser-cdp", "--endpoint", ENDPOINT]);
+      expect(options?.env).toMatchObject({ OVIS_BROWSER_CDP_URL: ENDPOINT, OVIS_BROWSER_TOKEN_FILE: expect.stringMatching(/omo-[0-9a-f]{32}\.token$/) });
+
+      expect((await agentLaunch("p3", { kind: "omo" }, undefined, undefined, { platform: "linux" })).agent_started).toBe(false);
+      const [, , failedArgs] = started.mock.calls[1]!;
+      expect(existsSync(failedArgs![1]!)).toBe(false);
+      expect(readdirSync(tokensDir).filter((name) => name.endsWith(".pane")).map((name) => readFileSync(join(tokensDir, name), "utf8"))).toEqual(["p2"]);
+    } finally {
+      started.mockRestore();
+    }
   });
 });

@@ -46,21 +46,26 @@ describe("the browser tool chosen for an agent", () => {
 });
 
 describe("the built-in browser tool", () => {
-  it("is a choice kept like the others, and shows the server's own entry", () => {
-    expect(browserToolChoices({ claude: "ovis", copilot: "ovis", codex: "nope" })).toEqual({ claude: "ovis", copilot: "ovis" });
-    expect(browserToolCommand("ovis", "linux")).toEqual(["ovis-server", "browser-mcp"]);
-    expect(browserToolCommand("ovis", "win32", { command: ["C:/ovis/ovis-server.exe", "browser-mcp"], socket: "\\\\.\\pipe\\ovis-browser-u", tokenFile: "C:/s/t.token" })).toEqual(["C:/ovis/ovis-server.exe", "browser-mcp", "--socket", "\\\\.\\pipe\\ovis-browser-u", "--token-file", "C:/s/t.token"]);
+  it("is a choice kept like the others, the only one OmO is offered", () => {
+    expect(browserToolChoices({ claude: "ovis", copilot: "ovis", codex: "nope", omo: "ovis" })).toEqual({ claude: "ovis", copilot: "ovis", omo: "ovis" });
+    expect(browserToolChoices({ omo: "playwright" })).toEqual({});
+  });
+
+  it("is Playwright MCP on the app's endpoint, without a profile of its own, started by the server's browser-cdp entry", () => {
+    expect(browserToolCommand("ovis", "linux")).toEqual(["ovis-server", "browser-cdp", "--", "npx", "-y", "@playwright/mcp@0.0.86"]);
+    expect(browserToolCommand("ovis", "darwin", { command: ["/Applications/Ovis.app/ovis-server", "browser-cdp"], url: "http://127.0.0.1:4321", tokenFile: "/s/claude-k.token" }))
+      .toEqual(["/Applications/Ovis.app/ovis-server", "browser-cdp", "--endpoint", "http://127.0.0.1:4321", "--token-file", "/s/claude-k.token", "--", "npx", "-y", "@playwright/mcp@0.0.86"]);
   });
 });
 
 describe("turning the built-in browser on", () => {
   it("keeps a stored None instead of filling it with the built-in browser", () => {
     const stored = browserToolChoices({ claude: "none", codex: "playwright" });
-    expect(withBuiltInBrowserTool(stored, true)).toEqual({ claude: "none", codex: "playwright", copilot: "ovis" });
+    expect(withBuiltInBrowserTool(stored, true)).toEqual({ claude: "none", codex: "playwright", copilot: "ovis", omo: "ovis" });
   });
 
   it("gives every agent with no browser tool the built-in browser and keeps one chosen before", () => {
-    expect(withBuiltInBrowserTool({ codex: "playwright" }, true)).toEqual({ claude: "ovis", codex: "playwright", copilot: "ovis" });
+    expect(withBuiltInBrowserTool({ codex: "playwright" }, true)).toEqual({ claude: "ovis", codex: "playwright", copilot: "ovis", omo: "ovis" });
   });
 
   it("changes nothing where agents have no way into the built-in browser", () => {

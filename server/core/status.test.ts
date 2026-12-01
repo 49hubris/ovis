@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, jest, setSystemTime, spyOn } from "bun
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HerdrPane } from "../../shared/protocol.ts";
-import { readBrowserToolSetting, withBrowserTool } from "../agent-launch.ts";
+import { readBrowserToolSetting, builtInBrowserFor, withBrowserTool } from "../agent-launch.ts";
 import * as claudeStore from "../claude-store.ts";
 import * as conversation from "../conversation.ts";
 import { CopilotActivity } from "../copilot-activity.ts";
@@ -28,12 +28,12 @@ import { notePaneFolders, otherHostsShare } from "../windows-share.ts";
 it.each(["event", "snapshot"] as const)("revokes a pane's browser grant when its agent leaves (%s)", (via) => {
   hub();
   const dir = mkdtempSync(join(root, "browser-grant-"));
-  const socket = join(dir, "broker.sock");
-  writeFileSync(socket, "");
-  readBrowserToolSetting(() => ({ claude: "ovis" }), dir, { enabled: () => true, socket, tokensDir: dir, command: ["ovis", "browser-mcp"] });
+  const door = join(dir, "cdp.json");
+  writeFileSync(door, JSON.stringify({ port: 4321 }));
+  readBrowserToolSetting(() => ({ claude: "ovis" }), dir, { enabled: () => true, door, tokensDir: dir, command: ["ovis", "browser-cdp"] });
   const pane = { ...claude, pane_id: "browser-owner", agent_status: "idle" };
   try {
-    const config = withBrowserTool("claude", [], "linux", pane.pane_id)?.[1];
+    const config = withBrowserTool("claude", [], "linux", builtInBrowserFor("claude", pane.pane_id))?.[1];
     if (!config) throw new Error("The launch did not get a browser config");
     handlers.onStatus(pane.pane_id, "idle", "claude");
     handlers.onBaseline([pane]);

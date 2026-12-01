@@ -60,7 +60,7 @@ if (isConnectionScreen) {
   // the built-in browser's tabs (main.ts, browserTabs.ts): main answers only its own server's page, and
   // null while the setting is off. The page keeps the place a tab is drawn in and steers its own tabs
   contextBridge.exposeInMainWorld("ovisBrowser", {
-    // whether an agent can be given the built-in browser: not on Windows, which has no local-only socket for it yet
+    // whether an agent can be given the built-in browser: not on Windows yet
     agentTools: process.platform !== "win32",
     current: (): Promise<unknown> => ipcRenderer.invoke("ovis:tabs"),
     onChange: (listener: (browser: unknown) => void): (() => void) => {
@@ -80,7 +80,8 @@ if (isConnectionScreen) {
     show: (id: number, bounds: { x: number; y: number; width: number; height: number }): void => ipcRenderer.send("ovis:tabs-show", id, bounds),
     hide: (): void => ipcRenderer.send("ovis:tabs-hide"),
     freeze: (id: number): Promise<string | null> => ipcRenderer.invoke("ovis:tabs-freeze", id),
-    agentPanes: (): Promise<string[] | null> => ipcRenderer.invoke("ovis:tabs-agent-panes"),
+    // the panes whose agents were given it and hold it now, each with its agent
+    agentPanes: (): Promise<unknown> => ipcRenderer.invoke("ovis:tabs-agent-panes"),
     thumbnail: (id: number): Promise<string | null> => ipcRenderer.invoke("ovis:tabs-thumbnail", id),
     reveal: (id: string): void => ipcRenderer.send("ovis:tabs-reveal", id),
     close: (id: number): void => ipcRenderer.send("ovis:tabs-close", id),

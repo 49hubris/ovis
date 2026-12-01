@@ -103,15 +103,6 @@ void app.whenReady().then(async () => {
     colours.push(pixels === null ? "none" : `rgb(${pixels[2]}, ${pixels[1]}, ${pixels[0]})`);
   }
   result["pictureColours"] = colours;
-  const queuedBehind = tabs.thumbnail(cover.id);
-  const queuedShot = tabs.screenshot(pictured.id).then(
-    (picture) => picture?.startsWith("data:image/png") ? "captured" : "no picture",
-    (error: Error) => error.message,
-  );
-  tabs.hold(pictured.id, true);
-  await queuedBehind;
-  result["queuedShot"] = await queuedShot;
-  tabs.hold(pictured.id, false);
   // stepped aside for the page's own menu: no longer drawn over the page (its picture is checked in the real app: a
   // headless window paints a shown view only now and then)
   const drawnBefore = window.contentView.children.length;

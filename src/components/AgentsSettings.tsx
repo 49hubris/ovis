@@ -3,7 +3,7 @@ import { CalendarClock, Check, ChevronDown, ChevronRight, ChevronUp, Compass, Ey
 
 import type { AgentCatalogRow } from "../../shared/agent-catalog.ts";
 import type { AgentModelChoice, AgentModelsMissing } from "../../shared/agent-models.ts";
-import { BROWSER_TOOL_IDS, BROWSER_TOOLS, BUILT_IN_BROWSER_TOOL, browserToolCommand, type BrowserToolAgent, type BrowserToolChoice } from "../../shared/browser-tools.ts";
+import { BROWSER_TOOLS, BUILT_IN_BROWSER_TOOL, browserToolCommand, browserToolsFor, type BrowserToolAgent, type BrowserToolChoice } from "../../shared/browser-tools.ts";
 import type { AgentIntegration, CLIProxyStatus, ProviderUsage, UsageProviderId } from "../../shared/protocol.ts";
 import type { UsageLoginRequest } from "../../shared/usage-login.ts";
 
@@ -18,7 +18,7 @@ import { lastSeen } from "../lib/lastSeen.ts";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { useSettings } from "../lib/settings.ts";
-import { builtInBrowserForAgents, inDesktopApp } from "../lib/desktopBrowser.ts";
+import { browserHolders, builtInBrowserForAgents, inDesktopApp } from "../lib/desktopBrowser.ts";
 import { openSetupGuide } from "../lib/setupGuide.ts";
 import { canSignInAgain, glanceWindow, isHubAccount, isSignIn, meterText, moveInOrder, orderProviders, PROVIDER_MARK, PROVIDER_NAME, recordedBy, recordedNote, usageName, useStatuslineSwitch, useUsage, windowLabel } from "../lib/usage.ts";
 import { userErrorMessage, type UserError } from "../lib/userError.ts";
@@ -153,7 +153,6 @@ export function BrowserToolRow({ agent, label, mark }: { agent: BrowserToolAgent
   const { settings, update } = useSettings();
   const t = useT();
   const local = useMachineId() === "local";
-  if (!local) return null;
   const tool = settings.agentBrowserTools[agent];
   const id = `settings-${agent}-browser-tool`;
   const choose = (next?: BrowserToolChoice): void => {
@@ -161,18 +160,25 @@ export function BrowserToolRow({ agent, label, mark }: { agent: BrowserToolAgent
     update({ agentBrowserTools: next === undefined ? rest : { ...rest, [agent]: next } });
   };
   // the desktop app's built-in browser, offered while its setting is on and the app can let agents in (not on Windows yet)
-  const offered = BROWSER_TOOL_IDS.filter((known) => known !== BUILT_IN_BROWSER_TOOL || (settings.builtInBrowser && builtInBrowserForAgents()));
+  const offered = browserToolsFor(agent).filter((known) => known !== BUILT_IN_BROWSER_TOOL || (settings.builtInBrowser && builtInBrowserForAgents()));
   // a choice kept from where it was offered: on another device (a phone, a browser) this page cannot tell what the
   // desktop app's server will do, so it shows it, not to be picked; in a desktop app that cannot let agents in it is none
   const elsewhere = tool === BUILT_IN_BROWSER_TOOL && !offered.includes(tool) && !inDesktopApp();
   const shown = tool !== undefined && tool !== "none" && (offered.includes(tool) || elsewhere) ? tool : undefined;
   const builtIn = shown === BUILT_IN_BROWSER_TOOL;
+  const holders = useBrowserHolders(local && builtIn && !elsewhere, agent);
+  if (!local || (offered.length === 0 && shown === undefined)) return null;
   return (
     <SettingsRow icon={Globe} mark={mark} label={label ?? t("Browser tool")} htmlFor={id} wide resetAlso={{ changed: tool !== undefined, restore: () => choose() }}
       description={builtIn
-        ? t("The agent uses tabs of its own in this app's built-in browser, through a few tools Ovis defines: open, read, click, type, take a picture, list and close. Your blocked sites apply, and its tabs keep cookies apart from yours. Applies from the next start; an agent started from a terminal is not changed.")
+        ? t("The agent drives tabs of its own in this app's built-in browser: Ovis adds Playwright MCP pointed at them, and gives the agent their address for a browser tool of its own. Your blocked sites apply, and its tabs keep cookies apart from yours. Applies from the next start; an agent started from a terminal is not changed.")
         : t("A browser the agent can drive: Ovis adds an MCP server at a fixed version when it starts this agent. That browser uses a profile of its own, without your sign-ins, and Ovis does not watch or limit it. Applies from the next start; an agent started from a terminal is not changed.")}
-      condition={shown === undefined ? undefined : <code className="settings-integration-command">{browserToolCommand(shown, "").join(" ")}</code>}>
+      condition={shown === undefined ? undefined : <>
+        <code className="settings-integration-command">{browserToolCommand(shown, "").join(" ")}</code>
+        {holders !== null && <span className="settings-condition" role="status">{holders > 0
+          ? t("Running now with this browser: {count}", { count: holders })
+          : t("None running has it yet: start a new one from Ovis.")}</span>}
+      </>}>
       <SettingsSelect id={id} value={shown ?? (tool === "none" ? tool : "")} onChange={(event) => {
         const value = event.target.value;
         choose(value === "none" ? value : offered.find((known) => known === value));
@@ -184,6 +190,20 @@ export function BrowserToolRow({ agent, label, mark }: { agent: BrowserToolAgent
       </SettingsSelect>
     </SettingsRow>
   );
+}
+
+/** how many of this agent's running launches hold the built-in browser now, read again when the window comes back to the front; null when not asked */
+function useBrowserHolders(asked: boolean, agent: BrowserToolAgent): number | null {
+  const [count, setCount] = useState<number | null>(null);
+  useEffect(() => {
+    if (!asked) { setCount(null); return; }
+    let live = true;
+    const read = () => void browserHolders().then((held) => { if (live) setCount(held === null ? null : held.filter((holder) => holder.kind === agent).length); });
+    read();
+    window.addEventListener("focus", read);
+    return () => { live = false; window.removeEventListener("focus", read); };
+  }, [asked, agent]);
+  return count;
 }
 
 /** Whether a pi this PC's server starts asks before each shell command (server/approvals/pi.ts). Kept on this PC, as the browser tool is. */

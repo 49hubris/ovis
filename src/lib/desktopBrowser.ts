@@ -182,12 +182,21 @@ export async function browserTabThumbnail(id: number): Promise<string | null> {
   return typeof picture === "string" && picture.startsWith("data:image/") ? picture : null;
 }
 
-/** The panes whose agent was started with the built-in browser as its tool; null where main cannot tell. */
-export async function browserAgentPanes(): Promise<string[] | null> {
+/** The running agents started with the built-in browser as their tool and holding it now: each one's pane and agent; null where main cannot tell. */
+export async function browserHolders(): Promise<{ pane: string; kind: string }[] | null> {
   const agentPanes = bridge()?.agentPanes;
   if (typeof agentPanes !== "function") return null;
-  const panes = await agentPanes().catch(() => null);
-  return Array.isArray(panes) ? panes.filter((pane): pane is string => typeof pane === "string") : null;
+  const listed = await agentPanes().catch(() => null);
+  if (!Array.isArray(listed)) return null;
+  return listed.flatMap((row) => {
+    const held = record(row);
+    return typeof held?.["pane"] === "string" && typeof held["kind"] === "string" ? [{ pane: held["pane"], kind: held["kind"] }] : [];
+  });
+}
+
+/** The panes whose agent was started with the built-in browser as its tool; null where main cannot tell. */
+export async function browserAgentPanes(): Promise<string[] | null> {
+  return (await browserHolders())?.map(({ pane }) => pane) ?? null;
 }
 
 /** Whether this page runs in the desktop app, whose built-in browser a setting turns on. */

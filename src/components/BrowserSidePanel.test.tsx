@@ -188,7 +188,7 @@ const claudePane: BrowserSidePanelPane = { id: "w1:p1", agent: "claude", status:
 
 test("tells that the selected agent told to browse here was started without the Ovis browser", async () => {
   page.window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ agentBrowserTools: { claude: "ovis" } }));
-  install({ ...stub(async () => ({ tabs: [], results: [] })), agentPanes: async () => ["w2-p1"] });
+  install({ ...stub(async () => ({ tabs: [], results: [] })), agentPanes: async () => [{ pane: "w2-p1", kind: "claude" }] });
   await render(claudePane);
   await act(async () => {});
   expect(page.one('[role="status"]').textContent).toBe(started);
@@ -196,7 +196,7 @@ test("tells that the selected agent told to browse here was started without the 
 
 test("says nothing of it for an agent started with the Ovis browser, or one not told to use it", async () => {
   page.window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ agentBrowserTools: { claude: "ovis" } }));
-  install({ ...stub(async () => ({ tabs: [], results: [] })), agentPanes: async () => ["w1:p1"] });
+  install({ ...stub(async () => ({ tabs: [], results: [] })), agentPanes: async () => [{ pane: "w1:p1", kind: "claude" }] });
   await render(claudePane);
   await act(async () => {});
   expect(page.container.querySelector('[role="status"]')).toBeNull();
@@ -209,8 +209,8 @@ test("says nothing of it for an agent started with the Ovis browser, or one not 
 
 test("does not use the previous pane's browser lookup while the selected pane's lookup is pending", async () => {
   page.window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ agentBrowserTools: { codex: "ovis" } }));
-  const next = Promise.withResolvers<string[]>();
-  let reply = Promise.resolve<string[]>([]);
+  const next = Promise.withResolvers<{ pane: string; kind: string }[]>();
+  let reply = Promise.resolve<{ pane: string; kind: string }[]>([]);
   install({ ...stub(async () => ({ tabs: [], results: [] })), agentPanes: () => reply });
   const status = () => page.container.querySelector('[role="status"]')?.textContent ?? null;
   await render({ id: "p1", agent: "codex", status: "idle" });
@@ -219,6 +219,6 @@ test("does not use the previous pane's browser lookup while the selected pane's 
   reply = next.promise;
   await render({ id: "p2", agent: "codex", status: "idle" });
   expect(status()).toBeNull();
-  await act(async () => { next.resolve(["p2"]); });
+  await act(async () => { next.resolve([{ pane: "p2", kind: "codex" }]); });
   expect(status()).toBeNull();
 });
