@@ -52,6 +52,26 @@ export function tokenOwner(tokensDir: string, token: string): AgentGrant | null 
   return null;
 }
 
+/** the panes whose agent was started with the built-in browser as its tool and still holds its token, read now */
+export function tokenPanes(tokensDir: string): string[] {
+  let names: string[];
+  try {
+    names = readdirSync(tokensDir);
+  } catch {
+    return [];
+  }
+  return names.flatMap((name) => {
+    const key = BROWSER_OWNER_FILE.exec(name)?.[1];
+    if (key === undefined || !names.includes(`${key}.token`)) return [];
+    try {
+      const pane = readFileSync(join(tokensDir, name), "utf8").trim();
+      return /^[A-Za-z0-9_-]{1,120}$/.test(pane) ? [pane] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
 const text = (words: string): BrowserContent[] => [{ type: "text", text: words }];
 const number = (value: unknown): number | null => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 

@@ -6,11 +6,11 @@ import "./BrowserSidePanel.css";
 import { usePaneArtifacts } from "./Artifacts.tsx";
 import { formatBytes } from "../lib/bridgeProgress.ts";
 import { formatChatTimestamp } from "../lib/chatTimestamp.ts";
-import { browserTabThumbnail, closeBrowserTab, revealBrowserResult, type DesktopBrowser, type DesktopBrowserResult, type DesktopBrowserTab } from "../lib/desktopBrowser.ts";
+import { browserAgentPanes, browserTabThumbnail, closeBrowserTab, revealBrowserResult, type DesktopBrowser, type DesktopBrowserResult, type DesktopBrowserTab } from "../lib/desktopBrowser.ts";
 import { useLocale, useT } from "../lib/i18n.ts";
 import { agentName } from "../lib/runtimeMove.ts";
 import { useSettings } from "../lib/settings.ts";
-import { BROWSER_TOOL_AGENTS, BUILT_IN_BROWSER_TOOL } from "../../shared/browser-tools.ts";
+import { BROWSER_TOOL_AGENTS, BUILT_IN_BROWSER_TOOL, isBrowserToolAgent } from "../../shared/browser-tools.ts";
 import { ExternalLink } from "../lib/externalLink.ts";
 import type { AgentStatus } from "../../shared/protocol.ts";
 
@@ -39,6 +39,17 @@ export function BrowserSidePanel({ browser, pane, agentOf, onOpen }: { browser: 
   // the agents told to browse here (Settings → Agents → Browser tool), so it is plain which one opens its pages in this panel
   const { settings } = useSettings();
   const users = BROWSER_TOOL_AGENTS.filter((agent) => settings.agentBrowserTools[agent] === BUILT_IN_BROWSER_TOOL).map(agentName);
+  // the selected pane's agent told to browse here but started without the tool (before the setting, or from a terminal):
+  // its own browser tools are all it has, so the person is told to start a new one rather than wonder why it browses elsewhere
+  const [tooled, setTooled] = useState<string[] | null>(null);
+  const told = pane !== null && pane.agent !== null && isBrowserToolAgent(pane.agent) && settings.agentBrowserTools[pane.agent] === BUILT_IN_BROWSER_TOOL;
+  useEffect(() => {
+    if (!told) return;
+    let current = true;
+    void browserAgentPanes().then((panes) => { if (current) setTooled(panes); });
+    return () => { current = false; };
+  }, [told, pane?.id, pane?.status, agentTabs.length]);
+  const without = told && tooled !== null && !tooled.includes(pane.id) ? agentName(pane.agent!) : null;
   const results = artifacts.length + browser.results.length;
   const now = Date.now();
   const when = (at: string | null) => formatChatTimestamp(at, now, locale, t);
@@ -63,6 +74,7 @@ export function BrowserSidePanel({ browser, pane, agentOf, onOpen }: { browser: 
       </section>
       <section className="browser-side-section" aria-labelledby="browser-side-tabs">
         <h2 className="browser-side-heading" id="browser-side-tabs"><span>{t("Tabs the agents use")}</span><span className="browser-side-count">{agentTabs.length}</span></h2>
+        {without !== null && <p className="browser-side-empty" role="status">{t("This {agent} was started without the Ovis browser, so it uses its own browser tools. Start a new {agent} from Ovis to give it this one.", { agent: without })}</p>}
         {agentTabs.length === 0
           ? <p className="browser-side-empty">{users.length === 0
             ? t("No agent uses this browser yet: choose Ovis built-in browser as its browser tool in Settings → Agents.")

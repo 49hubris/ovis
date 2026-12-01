@@ -57,6 +57,7 @@ interface Bridge {
   show?(id: number, bounds: BrowserBounds): void;
   hide?(): void;
   freeze?(): Promise<unknown>;
+  agentPanes?(): Promise<unknown>;
   navigate?(id: number, url: string): Promise<boolean>;
   go?(id: number, step: "back" | "forward" | "reload" | "stop"): void;
   hold?(id: number, held: boolean): void;
@@ -164,6 +165,14 @@ export async function browserTabThumbnail(id: number): Promise<string | null> {
   if (typeof thumbnail !== "function") return null;
   const picture = await thumbnail(id).catch(() => null);
   return typeof picture === "string" && picture.startsWith("data:image/") ? picture : null;
+}
+
+/** The panes whose agent was started with the built-in browser as its tool; null where main cannot tell. */
+export async function browserAgentPanes(): Promise<string[] | null> {
+  const agentPanes = bridge()?.agentPanes;
+  if (typeof agentPanes !== "function") return null;
+  const panes = await agentPanes().catch(() => null);
+  return Array.isArray(panes) ? panes.filter((pane): pane is string => typeof pane === "string") : null;
 }
 
 /** Whether this page runs in the desktop app, whose built-in browser a setting turns on. */

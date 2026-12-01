@@ -14,7 +14,8 @@ import { dictationLocale, VOICE_CONFIG_EVENT } from "../lib/voice.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { FILE_PANEL_DOCK_QUERY } from "../lib/filePanelWidth.ts";
 import { canReuseExternalLinkTab } from "../lib/externalLink.ts";
-import { hasDesktopBrowser } from "../lib/desktopBrowser.ts";
+import { builtInBrowserForAgents, hasDesktopBrowser } from "../lib/desktopBrowser.ts";
+import { withBuiltInBrowserTool } from "../../shared/browser-tools.ts";
 import { browserBlockedSites } from "../../shared/browser-policy.ts";
 
 function WrapPreview({ wrap }: { wrap: boolean }) {
@@ -157,8 +158,8 @@ function BuiltInBrowserRows() {
     };
   }, []);
   return <>
-    <SettingsRow icon={AppWindow} label={t("Built-in browser")} description={t("Opens web pages in tabs inside this app: they are listed under Browser in the sidebar and open beside the pane. Its tabs are signed in to nothing you use elsewhere, and an agent's tabs keep cookies of their own.")} reset={["builtInBrowser"]}>
-      <Toggle label={t("Built-in browser")} checked={settings.builtInBrowser} onChange={(builtInBrowser) => update({ builtInBrowser })} />
+    <SettingsRow icon={AppWindow} label={t("Built-in browser")} description={t("Opens web pages in tabs inside this app: they are listed under Browser in the sidebar and open beside the pane. Agents you start from Ovis afterwards browse here too (Settings → Agents → Browser tool). Its tabs are signed in to nothing you use elsewhere, and an agent's tabs keep cookies of their own.")} reset={["builtInBrowser"]}>
+      <Toggle label={t("Built-in browser")} checked={settings.builtInBrowser} onChange={(builtInBrowser) => update({ builtInBrowser, ...(builtInBrowser ? { agentBrowserTools: withBuiltInBrowserTool(settings.agentBrowserTools, builtInBrowserForAgents()) } : {}) })} />
     </SettingsRow>
     {settings.builtInBrowser && <SettingsRow icon={Ban} label={t("Blocked sites")} description={t("The built-in browser never loads these sites or their subdomains, in your tabs or an agent's. One site per line.")} wide reset={["browserBlockedSites"]}>
       <textarea ref={holdBlockedBox} key={settings.browserBlockedSites.join("\n")} className="input settings-blocked-sites" rows={4} aria-label={t("Blocked sites")} placeholder="bank.example" defaultValue={settings.browserBlockedSites.join("\n")}

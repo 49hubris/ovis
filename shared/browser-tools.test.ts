@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { BROWSER_TOOL_SERVER, browserToolArgs, browserToolChoices, browserToolCommand, browserToolConfig, withBrowserToolArgs } from "./browser-tools.ts";
+import { BROWSER_TOOL_SERVER, browserToolArgs, browserToolChoices, browserToolCommand, browserToolConfig, withBrowserToolArgs, withBuiltInBrowserTool } from "./browser-tools.ts";
 
 describe("the browser tool chosen for an agent", () => {
   it("keeps only a known tool for an agent that takes one", () => {
@@ -50,5 +50,15 @@ describe("the built-in browser tool", () => {
     expect(browserToolChoices({ claude: "ovis", copilot: "ovis", codex: "nope" })).toEqual({ claude: "ovis", copilot: "ovis" });
     expect(browserToolCommand("ovis", "linux")).toEqual(["ovis-server", "browser-mcp"]);
     expect(browserToolCommand("ovis", "win32", { command: ["C:/ovis/ovis-server.exe", "browser-mcp"], socket: "\\\\.\\pipe\\ovis-browser-u", tokenFile: "C:/s/t.token" })).toEqual(["C:/ovis/ovis-server.exe", "browser-mcp", "--socket", "\\\\.\\pipe\\ovis-browser-u", "--token-file", "C:/s/t.token"]);
+  });
+});
+
+describe("turning the built-in browser on", () => {
+  it("gives every agent with no browser tool the built-in browser and keeps one chosen before", () => {
+    expect(withBuiltInBrowserTool({ codex: "playwright" }, true)).toEqual({ claude: "ovis", codex: "playwright", copilot: "ovis" });
+  });
+
+  it("changes nothing where agents have no way into the built-in browser", () => {
+    expect(withBuiltInBrowserTool({ codex: "playwright" }, false)).toEqual({ codex: "playwright" });
   });
 });

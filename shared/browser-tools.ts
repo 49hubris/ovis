@@ -53,6 +53,18 @@ export function browserToolChoices(value: unknown): BrowserToolChoices {
 }
 
 /**
+ * The choices once the built-in browser is turned on: an agent with no browser tool yet gets the built-in browser, so a new
+ * one started from Ovis browses where the person watches; a tool chosen before is kept. Unchanged where agents have no way
+ * into the built-in browser (`offered` false: Windows, or not the desktop app).
+ */
+export function withBuiltInBrowserTool(choices: BrowserToolChoices, offered: boolean): BrowserToolChoices {
+  if (!offered) return choices;
+  const chosen: BrowserToolChoices = { ...choices };
+  for (const agent of BROWSER_TOOL_AGENTS) chosen[agent] ??= BUILT_IN_BROWSER_TOOL;
+  return chosen;
+}
+
+/**
  * The command the agent runs for the tool. On Windows `npx` is a batch file, which an agent starts only through cmd.
  * The built-in browser's is the server's own `browser-mcp` entry, shown as `ovis-server browser-mcp` without `builtIn`.
  */

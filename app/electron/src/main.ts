@@ -20,7 +20,7 @@ import { BrowserTabs, type BrowserBounds } from "./browserTabs.ts";
 import { debuggingSwitch, ownAddresses, readBrowserState, serverFrame } from "./browserState.ts";
 import { homedir, networkInterfaces } from "node:os";
 import { commandState, installCommand, READ_TERMINAL_PATH, SHELL_PATH_SCRIPT, shellPath, writeLauncher, type CommandHost } from "./terminalCommand.ts";
-import { BrowserBroker, brokerPath } from "./browserBroker.ts";
+import { BrowserBroker, brokerPath, tokenPanes } from "./browserBroker.ts";
 import { readStagingProfile } from "./stagingProfile.ts";
 import { BROWSER_TOKENS_DIR } from "../../../shared/browser-broker.ts";
 import { BUILT_IN_LINK_BROWSER } from "../../../shared/browser-policy.ts";
@@ -910,6 +910,8 @@ if (!app.requestSingleInstanceLock()) {
   const tabId = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) ? value : null;
   const steered = (tabs: BrowserTabs, id: number | null) => id !== null && tabs.list().some((tab) => tab.id === id && (tab.profile === "mine" || tab.held));
   ipcMain.handle("ovis:tabs", (event) => browserFor(event) ? browserView() : null);
+  // which panes' agents were started with the built-in browser as their tool, so the page can tell the one that was not
+  ipcMain.handle("ovis:tabs-agent-panes", (event) => browserFor(event) && broker ? tokenPanes(join(stateDir, BROWSER_TOKENS_DIR)) : null);
   ipcMain.handle("ovis:tabs-open", (event, url: unknown) => typeof url === "string" ? browserFor(event)?.open(url, "mine") ?? null : null);
   ipcMain.on("ovis:tabs-show", (event, id: unknown, bounds: unknown) => {
     const box = bounds as Partial<BrowserBounds> | null;
