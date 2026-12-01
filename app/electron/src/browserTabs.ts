@@ -1,8 +1,8 @@
 /**
  * The desktop app's built-in browser: tabs drawn by the main process (WebContentsView) where the
- * Ovis page keeps their place, in one of two profiles that share no cookie or storage: `mine`, the
- * tabs a person opens, and `agent`, the tabs an agent drives. Every request, navigation, redirect,
- * frame and socket of either profile is decided by shared/browser-policy.ts before it leaves the PC.
+ * Ovis page keeps their place. The person's tabs have a persistent profile; each agent launch
+ * has its own in-memory profile. Every request, navigation, redirect, frame and socket is decided
+ * by shared/browser-policy.ts before it leaves the PC.
  * A tab carries no preload and no bridge to the app; a window it opens is a tab of its profile. A
  * tab is listed only once an address it committed was allowed, with that address shown without
  * its query.
@@ -62,7 +62,7 @@ export const MAX_DOWNLOADS = 50;
 const owners = new WeakMap<Session, BrowserTabs>();
 /** the sessions whose download listener (an event, which would stack) is added */
 const downloadsWatched = new WeakSet<Session>();
-const downloads = new WeakMap<Session, number>();
+const downloads = new Map<BrowserProfile, number>();
 
 export interface BrowserTab {
   id: number;
@@ -114,7 +114,7 @@ export interface AgentTab {
   address: string;
 }
 
-const PARTITION: Record<BrowserProfile, string> = { mine: "persist:ovis-browser-mine", agent: "persist:ovis-browser-agent" };
+const MINE_PARTITION = "persist:ovis-browser-mine";
 /** what a page of the person's own tabs may use; an agent tab gets nothing it would have to ask for */
 const MINE_PERMISSIONS = new Set(["clipboard-sanitized-write", "fullscreen"]);
 
@@ -138,7 +138,7 @@ export class BrowserTabs {
   /** the one-shot element pick currently active on a shown tab, if any */
   private activePick: { tabId: number; pick: ActivePick } | null = null;
   /** the sessions this BrowserTabs has guarded: webRequest and permission handlers replace the previous ones */
-  private guarded = new Set<Session>();
+  private guarded = new WeakSet<Session>();
 
   constructor(
     private window: () => BrowserWindow | null,
@@ -196,7 +196,7 @@ export class BrowserTabs {
     // each profile has its own limit: a person's tabs never leave an agent without one, nor the other way round
     const sameProfile = [...this.tabs.values()].filter((tab) => tab.profile === profile).length;
     if (sameProfile >= MAX_BROWSER_TABS || !this.decide(url, null).allowed) return null;
-    const partition = sessions.fromPartition(PARTITION[profile]);
+    const partition = sessions.fromPartition(profile === "mine" ? MINE_PARTITION : `ovis-agent-${grant ?? "unowned"}`);
     this.guard(partition, profile);
     const view = new WebContentsView({ webPreferences: { session: partition, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, devTools: false, safeDialogs: true } });
     // a page lays out at its view's size, drawn or not: one no person has placed yet gets a desktop window's
@@ -543,8 +543,8 @@ export class BrowserTabs {
     downloadsWatched.add(partition);
     partition.on("will-download", (_event, item, from) => {
       const tabs = owners.get(partition);
-      const count = (downloads.get(partition) ?? 0) + 1;
-      downloads.set(partition, count);
+      const count = (downloads.get(profile) ?? 0) + 1;
+      downloads.set(profile, count);
       if (!tabs || count > MAX_DOWNLOADS || item.getTotalBytes() > tabs.maxDownloadBytes) return item.cancel();
       item.on("updated", () => { if (item.getReceivedBytes() > tabs.maxDownloadBytes) item.cancel(); });
       const folder = join(tabs.downloads, profile);

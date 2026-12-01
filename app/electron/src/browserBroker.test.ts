@@ -66,6 +66,12 @@ beforeAll(async () => {
     fetch(request) {
       const url = new URL(request.url);
       if (url.pathname === "/submitted") { submitted.push(url.search); onSubmitted?.(); }
+      if (url.pathname === "/profile") {
+        const signedIn = request.headers.get("cookie")?.includes("fixture=1");
+        return new Response(signedIn ? "<title>Signed in</title>" : "<title>Signed out</title>", {
+          headers: { "content-type": "text/html", ...(url.searchParams.has("signIn") ? { "set-cookie": "fixture=1; Path=/" } : {}) },
+        });
+      }
       return new Response(url.pathname === "/form" ? FORM : "<title>Done</title>ok", { headers: { "content-type": "text/html" } });
     },
   });
@@ -98,6 +104,21 @@ async function harness(line: string): Promise<void> {
 }
 
 describe.skipIf(!linux)("the built-in browser's agent socket in Electron", () => {
+  it("shares a website session within a launch, not with a second launch", async () => {
+    const url = `http://a.localhost:${site.port}/profile`;
+    const signIn = JSON.parse(words((await call("a", "browser_open", { url: `${url}?signIn` })).content));
+    const sameLaunch = JSON.parse(words((await call("a", "browser_open", { url })).content));
+    const otherLaunch = JSON.parse(words((await call("b", "browser_open", { url })).content));
+    try {
+      expect(sameLaunch.title).toBe("Signed in");
+      expect(otherLaunch.title).toBe("Signed out");
+    } finally {
+      await call("a", "browser_close", { tab: signIn.id });
+      await call("a", "browser_close", { tab: sameLaunch.id });
+      await call("b", "browser_close", { tab: otherLaunch.id });
+    }
+  }, 30_000);
+
   it("lets an agent use only its own tabs, never a password, and not while the person holds the tab", async () => {
     const A = `http://a.localhost:${site.port}`;
     expect(process.platform === "linux" && (statSync(join(root, "socket", "broker.sock")).mode & 0o777)).toBe(0o600);
