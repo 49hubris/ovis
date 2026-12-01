@@ -105,6 +105,7 @@ interface Tab {
   allowed: Allowed | null;
   title: string;
   held: boolean;
+  takeovers: number;
 }
 
 /** what the agents' tools may hold of a tab: one of the owner's, while the person does not hold it */
@@ -115,6 +116,7 @@ export interface AgentTab {
 }
 
 const MINE_PARTITION = "persist:ovis-browser-mine";
+const TAB_HELD = "The user has taken control of this tab: wait until they hand it back.";
 /** what a page of the person's own tabs may use; an agent tab gets nothing it would have to ask for */
 const MINE_PERMISSIONS = new Set(["clipboard-sanitized-write", "fullscreen"]);
 
@@ -201,7 +203,7 @@ export class BrowserTabs {
     const view = new WebContentsView({ webPreferences: { session: partition, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, devTools: false, safeDialogs: true } });
     // a page lays out at its view's size, drawn or not: one no person has placed yet gets a desktop window's
     view.setBounds({ x: 0, y: 0, ...DESKTOP_SIZE });
-    const tab: Tab = { id: this.nextId++, profile, owner: profile === "agent" ? owner : null, grant: profile === "agent" ? grant : null, view, allowed: null, title: "", held: false };
+    const tab: Tab = { id: this.nextId++, profile, owner: profile === "agent" ? owner : null, grant: profile === "agent" ? grant : null, view, allowed: null, title: "", held: false, takeovers: 0 };
     this.tabs.set(tab.id, tab);
     this.watch(tab);
     void view.webContents.loadURL(url).catch(() => {});
@@ -284,23 +286,32 @@ export class BrowserTabs {
 
   /** The tab at its own size, as PNG data, for an agent's screenshot tool: shown or not, taken the same way as a card's. */
   screenshot(id: number): Promise<string | null> {
-    return this.picture(id, null);
+    const tab = this.tabs.get(id);
+    if (!tab) return Promise.resolve(null);
+    const takeovers = tab.takeovers;
+    return this.picture(id, null, () => {
+      if (tab.held || tab.takeovers !== takeovers) throw new Error(TAB_HELD);
+    });
   }
 
-  private picture(id: number, width: number | null): Promise<string | null> {
+  private picture(id: number, width: number | null, authorize?: () => void): Promise<string | null> {
     // one picture of a tab asked for while another is waiting is that one
     const key = `${id}:${width ?? "full"}`;
     const waiting = this.waitingPictures.get(key);
     if (waiting) return waiting;
     // one picture at a time: two tabs on the stage at once would cover each other
-    const taken = this.pictures.then(() => this.takePicture(id, width));
+    const taken = this.pictures.then(async () => {
+      authorize?.();
+      const picture = await this.takePicture(id, width, authorize);
+      authorize?.();
+      return picture;
+    }).finally(() => this.waitingPictures.delete(key));
     this.waitingPictures.set(key, taken);
     this.pictures = taken.then(() => undefined, () => undefined);
-    void taken.finally(() => this.waitingPictures.delete(key));
     return taken;
   }
 
-  private async takePicture(id: number, width: number | null): Promise<string | null> {
+  private async takePicture(id: number, width: number | null, authorize?: () => void): Promise<string | null> {
     const tab = this.tabs.get(id);
     if (!tab || tab.allowed === null) return null;
     if (this.shown === id) return capture(tab.view.webContents, width);
@@ -323,6 +334,7 @@ export class BrowserTabs {
         await new Promise((next) => setTimeout(next, STAGE_FRAME_MS));
         // shown or closed meanwhile: show() has placed it, or it is gone
         if (!this.onStage(tab) || tab.view.webContents.isDestroyed()) return null;
+        authorize?.();
         const picture = await capture(tab.view.webContents, width);
         if (picture !== null && primed) return picture;
         primed ||= picture !== null;
@@ -389,6 +401,7 @@ export class BrowserTabs {
     const tab = this.tabs.get(id);
     if (!tab || tab.profile !== "agent" || tab.held === held) return;
     if (!held && this.activePick?.tabId === id) this.cancelPick(id);
+    if (held) tab.takeovers += 1;
     tab.held = held;
     this.tell();
   }
@@ -473,7 +486,7 @@ export class BrowserTabs {
   agentTab(grant: string, id: number): AgentTab | string {
     const tab = this.tabs.get(id);
     if (!tab || tab.grant !== grant || tab.allowed === null) return "No such tab of yours: list them with browser_tabs.";
-    if (tab.held) return "The user has taken control of this tab: wait until they hand it back.";
+    if (tab.held) return TAB_HELD;
     return { id, contents: tab.view.webContents, address: shownAddress(tab.allowed) };
   }
 
