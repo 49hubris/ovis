@@ -173,7 +173,7 @@ const emptyTabsLine = () => page.one(".browser-side-section:last-of-type .browse
 test("says where to choose this browser for an agent while no agent is told to use it", async () => {
   install(stub(async () => ({ tabs: [], results: [] })));
   await render();
-  expect(emptyTabsLine()).toBe("No agent uses this browser yet: choose Ovis built-in browser as its browser tool in Settings → Agents.");
+  expect(emptyTabsLine()).toContain("Settings → Browser");
 });
 
 test("names the agents told to browse here while none has a tab", async () => {

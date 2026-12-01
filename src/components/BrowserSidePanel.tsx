@@ -36,7 +36,7 @@ export function BrowserSidePanel({ browser, pane, agentOf, onOpen }: { browser: 
   const locale = useLocale();
   const artifacts = usePaneArtifacts(pane?.agent === "claude" ? pane.id : null, pane?.status, false);
   const agentTabs = browser.tabs.filter((tab) => tab.profile === "agent");
-  // the agents told to browse here (Settings → Agents → Browser tool), so it is plain which one opens its pages in this panel
+  // the agents told to browse here (Settings → Browser → Browser tool), so it is plain which one opens its pages in this panel
   const { settings } = useSettings();
   const users = BROWSER_TOOL_AGENTS.filter((agent) => settings.agentBrowserTools[agent] === BUILT_IN_BROWSER_TOOL).map(agentName);
   // the selected pane's agent told to browse here but started without the tool (before the setting, or from a terminal):
@@ -77,7 +77,7 @@ export function BrowserSidePanel({ browser, pane, agentOf, onOpen }: { browser: 
         {without !== null && <p className="browser-side-empty" role="status">{t("This {agent} was started without the Ovis browser, so it uses its own browser tools. Start a new {agent} from Ovis to give it this one.", { agent: without })}</p>}
         {agentTabs.length === 0
           ? <p className="browser-side-empty">{users.length === 0
-            ? t("No agent uses this browser yet: choose Ovis built-in browser as its browser tool in Settings → Agents.")
+            ? t("No agent uses this browser yet: choose Ovis built-in browser as its browser tool in Settings → Browser.")
             : t("{agents} browses here from its next start. Ask it to open a page.", { agents: users.join(", ") })}</p>
           : agentTabs.map((tab) => <TabCard key={tab.id} tab={tab} agent={tab.owner === null ? null : agentOf(tab.owner)} onOpen={() => onOpen(tab.id)} />)}
       </section>

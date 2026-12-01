@@ -1,5 +1,5 @@
 /**
- * The browser tool an agent Ovis starts may be given (Settings → Agents → Browser tool): an MCP server the agent
+ * An external browser tool an agent Ovis starts may be given (Settings → Browser → Browser tool): an MCP server the agent
  * runs itself, pinned to one version, whose browser keeps its profile only for the session (`--isolated`), so
  * none of the user's sign-ins goes with it. Ovis neither sees nor limits that browser.
  *
