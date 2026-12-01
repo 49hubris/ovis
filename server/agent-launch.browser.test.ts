@@ -150,7 +150,7 @@ describe("the built-in browser as an agent's browser tool", () => {
   });
 
   it("keeps a token another pane was given while a launch that then failed was waiting", async () => {
-    host(true);
+    const { tokensDir } = host(true);
     let asked!: () => void;
     const waiting = new Promise<void>((done) => { asked = done; });
     let answer!: () => void;
@@ -164,6 +164,10 @@ describe("the built-in browser as an agent's browser tool", () => {
     try {
       const launching = agentLaunch("p5", { kind: "claude", name: "claude-p5", args: [] }, undefined, undefined, { platform: "linux" });
       await waiting;
+      const issued = readdirSync(tokensDir).filter((name) => name.endsWith(".token"));
+      expect(issued).toHaveLength(1);
+      keepBuiltInBrowserTokens(new Set(), Date.now() + 1);
+      expect(readdirSync(tokensDir).filter((name) => name.endsWith(".token"))).toEqual(issued);
       meanwhile = tokenOf(withBrowserTool("claude", [], "linux", "other")!);
       answer();
       expect((await launching).agent_started).toBe(false);

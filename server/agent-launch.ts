@@ -179,6 +179,7 @@ function builtInLaunch(host: BuiltInBrowserHost, paneId: string): BrowserGrant |
  * a key not here is older than every snapshot this server asked for.
  */
 const builtInGrantedAt = new Map<string, number>();
+const builtInPending = new Set<string>();
 
 /** each token key with the pane that owns it now */
 function builtInOwners(tokensDir: string): { key: string; pane: string }[] {
@@ -201,6 +202,7 @@ function builtInOwners(tokensDir: string): { key: string; pane: string }[] {
 
 /** removes a launch's token, its owner and the agent config made for it */
 function dropBuiltInKey(host: BuiltInBrowserHost, key: string): void {
+  builtInPending.delete(key);
   builtInGrantedAt.delete(key);
   for (const name of [`${key}.token`, `${key}.pane`]) rmSync(join(host.tokensDir, name), { force: true });
   if (!browserTools) return;
@@ -230,7 +232,7 @@ export function keepBuiltInBrowserTokens(paneIds: ReadonlySet<string>, askedAt: 
   const owners = builtInOwners(host.tokensDir);
   for (const { key, pane } of owners) {
     const at = builtInGrantedAt.get(key);
-    if (!paneIds.has(pane) && (at === undefined || at < askedAt)) dropBuiltInKey(host, key);
+    if (!paneIds.has(pane) && !builtInPending.has(key) && (at === undefined || at < askedAt)) dropBuiltInKey(host, key);
   }
   // a token with no pane beside it is no launch's (the app answers none): it goes too
   const keys = new Set(owners.map(({ key }) => key));
@@ -313,7 +315,7 @@ function configureBrowserTool(kind: string, args: string[] | undefined, { platfo
 export async function agentLaunch(paneId: string, agent: AgentPayload, launched?: (pid: number) => void, locator?: ShellAgentLocator, options: { platform?: string; settingsDir?: string; home?: string } = {}): Promise<{ agent_started: true } | { agent_started: false; error: { code: string; message: string } }> {
   let program: string | undefined;
   let tool: ReturnType<typeof launchHarnessTool> = null;
-  let revokeBrowser = () => {};
+  const browserLaunch: { grant?: BrowserGrant } = {};
   try {
     const kind = agent.kind as string;
     const shell = isShellAgentKind(kind);
@@ -352,7 +354,10 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
       const platform = options.platform ?? process.platform;
       const issue = () => {
         const grant = builtInBrowserFor(kind, paneId);
-        if (grant !== null) revokeBrowser = grant.revoke;
+        if (grant !== null) {
+          browserLaunch.grant = grant;
+          builtInPending.add(grant.key);
+        }
         return grant;
       };
       tool = launchHarnessTool(paneId, kind, { args, platform, browsers: browserTools?.read(), builtIn: issue });
@@ -395,9 +400,13 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
     }
     forgetLocalRun(paneId, tool?.id);
     launchedAgents.launched(paneId, kind);
+    if (browserLaunch.grant && builtInPending.delete(browserLaunch.grant.key)) {
+      // A snapshot asked while the shell was still starting the agent cannot revoke its grant.
+      builtInGrantedAt.set(browserLaunch.grant.key, Date.now());
+    }
     return { agent_started: true };
   } catch (error) {
-    revokeBrowser();
+    browserLaunch.grant?.revoke();
     // a launcher that never ran: its folder goes, and Ovis stops waiting for its server
     tool?.cancel();
     if (program !== undefined && agent.kind === "codex") approvals?.codex?.abandon(paneId, program);
