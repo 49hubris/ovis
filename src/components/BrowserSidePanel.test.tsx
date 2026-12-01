@@ -183,7 +183,6 @@ test("names the agents told to browse here while none has a tab", async () => {
   expect(emptyTabsLine()).toBe("Claude Code browses here from its next start. Ask it to open a page.");
 });
 
-const started = "This Claude Code was started without the Ovis browser, so it uses its own browser tools. Start a new Claude Code from Ovis to give it this one.";
 const claudePane: BrowserSidePanelPane = { id: "w1:p1", agent: "claude", status: "idle" };
 
 test("tells that the selected agent told to browse here was started without the Ovis browser", async () => {
@@ -191,7 +190,9 @@ test("tells that the selected agent told to browse here was started without the 
   install({ ...stub(async () => ({ tabs: [], results: [] })), agentPanes: async () => [{ pane: "w2-p1", kind: "claude" }] });
   await render(claudePane);
   await act(async () => {});
-  expect(page.one('[role="status"]').textContent).toBe(started);
+  const hint = page.one('[role="status"]').textContent;
+  expect(hint).toContain("Right-click a tab → New tab with agent…");
+  expect(hint).toContain("choose Claude Code");
 });
 
 test("says nothing of it for an agent started with the Ovis browser, or one not told to use it", async () => {
@@ -200,11 +201,13 @@ test("says nothing of it for an agent started with the Ovis browser, or one not 
   await render(claudePane);
   await act(async () => {});
   expect(page.container.querySelector('[role="status"]')).toBeNull();
+  expect(emptyTabsLine()).toContain("Claude Code can browse here now");
   await page.render(null);
   page.window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ agentBrowserTools: { claude: "playwright" } }));
   await render(claudePane);
   await act(async () => {});
   expect(page.container.querySelector('[role="status"]')).toBeNull();
+  expect(emptyTabsLine()).toContain("Claude Code can browse here now");
 });
 
 test("does not use the previous pane's browser lookup while the selected pane's lookup is pending", async () => {

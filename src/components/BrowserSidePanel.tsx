@@ -43,7 +43,7 @@ export function BrowserSidePanel({ browser, pane, agentOf, onOpen }: { browser: 
   // its own browser tools are all it has, so the person is told to start a new one rather than wonder why it browses elsewhere
   const [lookup, setLookup] = useState<{ readonly paneId: string; readonly hasTool: boolean } | null>(null);
   const told = pane !== null && pane.agent !== null && isBrowserToolAgent(pane.agent) && settings.agentBrowserTools[pane.agent] === BUILT_IN_BROWSER_TOOL ? pane : null;
-  const paneId = told?.id;
+  const paneId = pane?.agent != null && isBrowserToolAgent(pane.agent) ? pane.id : undefined;
   useEffect(() => {
     if (paneId === undefined) return;
     let current = true;
@@ -53,6 +53,7 @@ export function BrowserSidePanel({ browser, pane, agentOf, onOpen }: { browser: 
     return () => { current = false; };
   }, [paneId, pane?.status, agentTabs.length]);
   const without = told?.agent != null && lookup?.paneId === told.id && !lookup.hasTool ? agentName(told.agent) : null;
+  const ready = pane?.agent != null && lookup?.paneId === pane.id && lookup.hasTool ? agentName(pane.agent) : null;
   const results = artifacts.length + browser.results.length;
   const now = Date.now();
   const when = (at: string | null) => formatChatTimestamp(at, now, locale, t);
@@ -77,9 +78,11 @@ export function BrowserSidePanel({ browser, pane, agentOf, onOpen }: { browser: 
       </section>
       <section className="browser-side-section" aria-labelledby="browser-side-tabs">
         <h2 className="browser-side-heading" id="browser-side-tabs"><span>{t("Tabs the agents use")}</span><span className="browser-side-count">{agentTabs.length}</span></h2>
-        {without !== null && <p className="browser-side-empty" role="status">{t("This {agent} was started without the Ovis browser, so it uses its own browser tools. Start a new {agent} from Ovis to give it this one.", { agent: without })}</p>}
+        {without !== null && <p className="browser-side-empty" role="status">{t("This {agent} was started without the Ovis browser. Right-click a tab → {menu}, then choose {agent} and start it.", { agent: without, menu: t("New tab with agent…") })}</p>}
         {agentTabs.length === 0
-          ? <p className="browser-side-empty">{users.length === 0
+          ? without === null && <p className="browser-side-empty">{ready !== null
+            ? t("{agent} can browse here now. Ask it to open a page.", { agent: ready })
+            : users.length === 0
             ? t("No agent uses this browser yet: choose Ovis built-in browser as its browser tool in Settings → Browser.")
             : t("{agents} browses here from its next start. Ask it to open a page.", { agents: users.join(", ") })}</p>
           : agentTabs.map((tab) => <TabCard key={tab.id} tab={tab} agent={tab.owner === null ? null : agentOf(tab.owner)} onOpen={() => onOpen(tab.id)} />)}
