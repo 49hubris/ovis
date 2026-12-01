@@ -180,7 +180,7 @@ async function wide(browser: Browser, origin: string, theme: "light" | "dark"): 
   assert.deepEqual((await calls(page)).filter(([name]) => name === "hold"), [["hold", 1, true]], `${tag}: taking control asks the app once`);
   assert.equal(await address.getAttribute("readonly"), null, `${tag}: a held tab takes an address`);
   await shot(page, "held");
-  await holder.getByRole("button", { name: "중지", exact: true }).click();
+  await holder.getByRole("button", { name: "에이전트에게 돌려주기", exact: true }).click();
   await holder.getByText("에이전트가 쓰는 중", { exact: true }).waitFor();
 
   // the tab view's x goes back to the right panel and keeps the tab; a card there opens it again

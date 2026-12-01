@@ -750,6 +750,7 @@ const BASE: Record<string, string> = {
   "Agent's tab": "エージェントのタブ",
   "An agent is using this tab": "エージェントが使用中",
   "Take control": "操作を引き継ぐ",
+  "Give back to the agent": "エージェントに操作を返す",
   "You have control · the agent waits": "自分が操作中 · エージェントは待機",
   "Forward": "進む",
   "Type an address": "アドレスを入力",

@@ -748,6 +748,7 @@ const BASE: Record<string, string> = {
   "Agent's tab": "에이전트 탭",
   "An agent is using this tab": "에이전트가 쓰는 중",
   "Take control": "제어 가져오기",
+  "Give back to the agent": "에이전트에게 돌려주기",
   "You have control · the agent waits": "내가 제어 중 · 에이전트는 멈춤",
   "Forward": "앞으로",
   "Type an address": "주소 입력",

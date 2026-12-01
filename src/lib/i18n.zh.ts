@@ -755,6 +755,7 @@ const BASE: Record<string, string> = {
   "Agent's tab": "Agent 的标签页",
   "An agent is using this tab": "Agent 正在使用",
   "Take control": "接管控制",
+  "Give back to the agent": "将控制权交还给 Agent",
   "You have control · the agent waits": "由你控制 · Agent 暂停",
   "Forward": "前进",
   "Type an address": "输入地址",

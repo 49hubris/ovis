@@ -176,6 +176,14 @@ describe("BrowserPanel tab placement", () => {
     expect(asked.filter(([what]) => what === "hold")).toEqual([["hold", 1, false]]);
   });
 
+  it("offers to give back a held tab and releases it on click", async () => {
+    await renderPanel({ ...baseProps, tab: heldTab });
+    const giveBack = [...page.container.querySelectorAll("button")].find((button) => button.textContent === "Give back to the agent");
+    expect(giveBack).toBeDefined();
+    await act(async () => { giveBack?.click(); });
+    expect(asked.filter(([what]) => what === "hold")).toEqual([["hold", heldTab.id, false]]);
+  });
+
   it("gives control back on close even if the desktop has not acknowledged the take-over", async () => {
     const tab = { ...heldTab, held: false };
     await renderPanel({

@@ -196,7 +196,7 @@ export function BrowserPanel({ tab, onOpened, onClose, canPick = false, onPicked
           <button type="button" className={`btn btn-sm${tab.held ? " btn-primary" : ""}`} onClick={() => {
             holding.current.set(tab.id, !tab.held);
             holdBrowserTab(tab.id, !tab.held);
-          }}>{tab.held ? t("Stop") : t("Take control")}</button>
+          }}>{tab.held ? t("Give back to the agent") : t("Take control")}</button>
         </div>}
         {picking && <div className="browser-panel-holder is-held" role="status">
           <span>{t("Click an element on the page to attach it to the chat.")}</span>
