@@ -105,6 +105,15 @@ test("lists agent tabs only, opens one large from its card, closes one with x an
   expect(bridge.reveal).toHaveBeenCalledWith("r1");
 });
 
+test("distinguishes equal page titles by host and names the agent without claiming it is working", async () => {
+  const tab = view.tabs[1]!;
+  install(stub(async () => ({ ...view, tabs: [{ ...tab, title: "Example Domain" }, { ...tab, id: 3, title: "Example Domain", address: "https://example.org/" }] })));
+  await render({ id: "w1:p1", agent: "claude", status: "done" });
+  const cards = [...page.container.querySelectorAll('article[aria-label="Example Domain"]')];
+  expect(cards.map((card) => card.querySelector(".browser-side-card-host")?.textContent)).toEqual(["agent.example", "example.org"]);
+  expect(cards.map((card) => card.querySelector(".browser-side-card-who")?.textContent)).toEqual(["Claude Code", "Claude Code"]);
+});
+
 test("takes a card's picture again every few seconds while it is shown, and stops once it is gone", async () => {
   pictures = 0;
   install(stub(async () => view));

@@ -92,7 +92,8 @@
 }
 
 .browser-side-result-name,
-.browser-side-card-title {
+.browser-side-card-title,
+.browser-side-card-host {
   overflow: hidden;
   font-size: var(--fs-sm);
   text-overflow: ellipsis;
@@ -133,10 +134,20 @@
   color: var(--text-dim);
 }
 
-.browser-side-card-title {
+.browser-side-card-label {
+  display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
   min-width: 0;
+}
+
+.browser-side-card-title {
   font-weight: 600;
+}
+
+.browser-side-card-host {
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
 }
 
 .browser-side-card-close {

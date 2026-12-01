@@ -137,15 +137,20 @@ function TabCard({ tab, agent, onOpen }: { tab: DesktopBrowserTab; agent: string
     return () => { alive = false; clearInterval(timer); document.removeEventListener("visibilitychange", shown); };
   }, [tab.id, tab.loading, tab.address]);
   const name = tab.title || tab.address;
-  const who = tab.held ? t("You have control") : agent ? t("{agent} is using it", { agent: agentName(agent) }) : t("An agent is using it");
+  let host = "";
+  try { host = new URL(tab.address).host; } catch { /* an invalid address has no host to show */ }
+  const who = tab.held ? t("You have control") : agent ? agentName(agent) : t("Agent");
   return (
     <article className="browser-side-card" aria-label={name}>
       <header className="browser-side-card-head">
         <Globe aria-hidden="true" />
-        <span className="browser-side-card-title" title={tab.address}>{name}</span>
+        <span className="browser-side-card-label" title={tab.address}>
+          <span className="browser-side-card-title">{name}</span>
+          {host && <span className="browser-side-card-host">{host}</span>}
+        </span>
         <button type="button" className="icon-button browser-side-card-close" aria-label={t("Close tab")} title={t("Close tab")} onClick={() => closeBrowserTab(tab.id)}><X aria-hidden="true" /></button>
       </header>
-      <button type="button" className="browser-side-card-open" aria-label={t("Open {name}", { name })} onClick={onOpen}>
+      <button type="button" className="browser-side-card-open" aria-label={t("Open {name}", { name })} aria-description={host || undefined} onClick={onOpen}>
         <span className="browser-side-card-shot">{picture !== null && <img src={picture} alt="" />}</span>
         <span className={`browser-side-card-who${tab.held ? " is-held" : ""}`}>{who}</span>
       </button>
