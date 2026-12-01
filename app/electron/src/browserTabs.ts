@@ -88,6 +88,11 @@ export interface BrowserBounds {
   height: number;
 }
 
+export interface BrowserPopup {
+  readonly id: number;
+  readonly opener: number;
+}
+
 /** an agent the broker answers: its launch's key and the pane that launch runs in now */
 export interface AgentGrant {
   grant: string;
@@ -153,7 +158,7 @@ export class BrowserTabs {
     private window: () => BrowserWindow | null,
     private policy: BrowserPolicy,
     private downloads: string,
-    private changed: (tabs: BrowserTab[]) => void,
+    private changed: (tabs: BrowserTab[], popup?: BrowserPopup) => void,
     /** this PC's addresses outside loopback, read on each request (Wi-Fi, a VPN or Tailscale may come up any time) */
     private ownAddresses: () => readonly string[] = () => [],
     /** told of each request as its name starts to resolve (browserTabs.test.ts orders its steps by it) */
@@ -617,8 +622,8 @@ export class BrowserTabs {
     }
   }
 
-  tell(): void {
-    this.changed(this.list());
+  tell(popup?: BrowserPopup): void {
+    this.changed(this.list(), popup);
     for (const listener of this.listeners) listener();
   }
 
@@ -674,8 +679,13 @@ export class BrowserTabs {
     contents.setWindowOpenHandler(({ url }) => {
       if (!this.tabs.has(tab.id)) return { action: "deny" };
       // a window the page opens is a tab of the same profile and, for an agent's, of the same pane
-      this.open(url, tab.profile, tab.owner, tab.grant);
-      this.tell();
+      const shown = this.shown === tab.id;
+      const id = this.open(url, tab.profile, tab.owner, tab.grant);
+      if (shown && id !== null) {
+        this.tabs.get(id)?.view.webContents.once("did-navigate", () => {
+          if (this.shown === tab.id && this.tabs.get(id)?.allowed != null) this.tell({ id, opener: tab.id });
+        });
+      }
       return { action: "deny" };
     });
     const committed = (url: string) => {

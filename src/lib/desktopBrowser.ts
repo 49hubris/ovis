@@ -77,7 +77,7 @@ interface Bridge {
   agentTools?: boolean;
   pick?(id: number): Promise<unknown>;
   cancelPick?(id?: number): void;
-  onOpened?(listener: (id: unknown) => void): () => void;
+  onOpened?(listener: (id: unknown, opener?: unknown) => void): () => void;
   showable?(showable: boolean): void;
 }
 
@@ -210,11 +210,13 @@ export async function openBrowserTab(url: string): Promise<number | null> {
   return typeof open === "function" ? open(url).catch(() => null) : null;
 }
 
-/** Hears each web link main opened in a tab of the person's own (Settings → Browser for links), by the tab's id; returns the unsubscribe. */
-export function onBrowserTabOpened(listener: (id: number) => void): () => void {
+/** Hears a tab main opened for a link, with the opener's id if it came from the shown tab. */
+export function onBrowserTabOpened(listener: (id: number, opener?: number) => void): () => void {
   const onOpened = bridge()?.onOpened;
   if (typeof onOpened !== "function") return () => undefined;
-  return onOpened((id) => { if (typeof id === "number" && Number.isSafeInteger(id)) listener(id); });
+  return onOpened((id, opener) => {
+    if (typeof id === "number" && Number.isSafeInteger(id) && (opener === undefined || (typeof opener === "number" && Number.isSafeInteger(opener)))) listener(id, opener);
+  });
 }
 
 /** Tells main whether this page can show a tab now: it opens a clicked web link in the built-in browser only then. */
@@ -226,10 +228,10 @@ export function setBrowserTabsShowable(showable: boolean): void {
  * The page's side of Settings → Browser for links = the built-in browser: tells main whether a tab can be shown now
  * (`showable`), and has each tab main opened for a clicked link shown (`show`, the latest one given).
  */
-export function useBrowserLinkTabs(showable: boolean, show: (id: number) => void): void {
+export function useBrowserLinkTabs(showable: boolean, show: (id: number, opener?: number) => void): void {
   const latest = useRef(show);
   latest.current = show;
-  useEffect(() => onBrowserTabOpened((id) => latest.current(id)), []);
+  useEffect(() => onBrowserTabOpened((id, opener) => latest.current(id, opener)), []);
   useEffect(() => setBrowserTabsShowable(showable), [showable]);
 }
 

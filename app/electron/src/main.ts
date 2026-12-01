@@ -18,7 +18,7 @@ import { desktopRelays, onPcPage, widenedHeaders } from "./relayPages.ts";
 import { argvLinkQuery, LINK_SCHEME, openLinkQuery, tellsLink } from "./openLink.ts";
 import { openOutside } from "./openOutside.ts";
 import { choosableLinkBrowser, findBrowsers, linkBrowserChoices, linkBrowserFor, readLinkBrowser, webAddress, writeLinkBrowser, type FoundBrowsers, type LinkBrowser } from "./browsers.ts";
-import { BrowserTabs, type BrowserBounds } from "./browserTabs.ts";
+import { BrowserTabs, type BrowserBounds, type BrowserPopup, type BrowserTab } from "./browserTabs.ts";
 import { debuggingSwitch, ownAddresses, readBrowserState, serverFrame } from "./browserState.ts";
 import { homedir, networkInterfaces } from "node:os";
 import { commandState, installCommand, READ_TERMINAL_PATH, SHELL_PATH_SCRIPT, shellPath, writeLauncher, type CommandHost } from "./terminalCommand.ts";
@@ -251,9 +251,12 @@ function browserView(): { tabs: ReturnType<BrowserTabs["list"]>; results: Return
 }
 
 /** to the server's own page alone */
-function tellBrowser(): void {
+function tellBrowser(_tabs?: BrowserTab[], popup?: BrowserPopup): void {
   const contents = window?.webContents;
-  if (contents && serverPage(contents.mainFrame)) contents.send("ovis:tabs", browserView());
+  if (contents && serverPage(contents.mainFrame)) {
+    contents.send("ovis:tabs", browserView());
+    if (popup && tabsShowable) contents.send("ovis:tabs-opened", popup.id, popup.opener);
+  }
 }
 
 function showWindow(): void {

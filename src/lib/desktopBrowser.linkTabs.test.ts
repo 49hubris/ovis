@@ -14,15 +14,15 @@ afterAll(() => { if (!hadWindow) delete scope.window; });
 
 function fakeBridge() {
   const told: boolean[] = [];
-  let opened: ((id: unknown) => void) | null = null;
+  let opened: ((id: unknown, opener?: unknown) => void) | null = null;
   (window as Holder).ovisBrowser = {
     current: async () => null,
     onChange: () => () => undefined,
     close: () => undefined,
     showable: (showable: boolean) => { told.push(showable); },
-    onOpened: (listener: (id: unknown) => void) => { opened = listener; return () => { opened = null; }; },
+    onOpened: (listener: (id: unknown, opener?: unknown) => void) => { opened = listener; return () => { opened = null; }; },
   };
-  return { told, open: (id: unknown) => opened?.(id), listening: () => opened !== null };
+  return { told, open: (id: unknown, opener?: unknown) => opened?.(id, opener), listening: () => opened !== null };
 }
 
 describe("a web link main opened in the built-in browser", () => {
@@ -41,6 +41,16 @@ describe("a web link main opened in the built-in browser", () => {
     setBrowserTabsShowable(true);
     setBrowserTabsShowable(false);
     expect(bridge.told).toEqual([true, false]);
+  });
+
+  it("preserves a popup's opener and refuses a malformed opener instead of treating it as an external link", () => {
+    const bridge = fakeBridge();
+    const heard: [number, number | undefined][] = [];
+    const stop = onBrowserTabOpened((id, opener) => heard.push([id, opener]));
+    bridge.open(4, 3);
+    bridge.open(5, "3");
+    expect(heard).toEqual([[4, 3]]);
+    stop();
   });
 
   it("is a no-op without the desktop app's bridge", () => {

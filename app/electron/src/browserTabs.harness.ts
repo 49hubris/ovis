@@ -3,7 +3,7 @@ import { app, BrowserWindow, session, type WebContents, screen, nativeImage } fr
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BrowserTabs, MAX_BROWSER_TABS, type BrowserProfile } from "./browserTabs.ts";
+import { BrowserTabs, MAX_BROWSER_TABS, type BrowserPopup, type BrowserProfile } from "./browserTabs.ts";
 
 const port = Number(process.env["OVIS_TEST_PORT"]);
 const ovisPort = Number(process.env["OVIS_TEST_OVIS_PORT"]);
@@ -19,7 +19,10 @@ void app.whenReady().then(async () => {
   const window = new BrowserWindow({ show: false, width: 900, height: 700 });
   // 127.0.0.2 stands in for one of this PC's own addresses outside loopback (a LAN or tailnet one)
   const heard: ((url: string) => void)[] = [];
-  const tabs = new BrowserTabs(() => window, { blocked: ["b.localhost"], ovis: [{ host: "localhost", port: ovisPort }] }, join(app.getPath("userData"), "downloads"), () => {}, () => ["127.0.0.2"], (url) => { for (const listener of heard) listener(url); }, 1024);
+  const selectedPopups: string[] = [];
+  const tabs = new BrowserTabs(() => window, { blocked: ["b.localhost"], ovis: [{ host: "localhost", port: ovisPort }] }, join(app.getPath("userData"), "downloads"), (listed, popup?: BrowserPopup) => {
+    if (popup !== undefined) selectedPopups.push(listed.find(({ id }) => id === popup.id)?.profile ?? "unlisted");
+  }, () => ["127.0.0.2"], (url) => { for (const listener of heard) listener(url); }, 1024);
   const reached = (url: string) => new Promise<void>((done) => heard.push((seen) => { if (seen === url) done(); }));
   const opened: WebContents[] = [];
   // a tab's page only: windows (the stage that draws a tab nobody looks at among them) use the default session
@@ -54,6 +57,17 @@ void app.whenReady().then(async () => {
   result["redirect"] = await loads(`${A}/redirect?to=${encodeURIComponent(`${B}/redirected`)}`);
   // a link the page follows: refused, the tab stays on its page; then one of its own site goes
   const clicked = await tab(`${A}/blank`, "mine");
+  for (const opener of [page, clicked]) {
+    tabs.show(opener.id, { x: 0, y: 0, width: 800, height: 600 });
+    const count = opened.length;
+    await opener.contents.executeJavaScript('window.open("/foreground-popup"); true');
+    const popup = opened[count]!;
+    if (popup.isLoading()) await settled(popup);
+    const id = tabs.tabOf(popup);
+    if (id !== null) tabs.close(id);
+  }
+  tabs.hide();
+  result["selectedPopups"] = selectedPopups;
   const failed = new Promise<string>((done) => session.fromPartition("persist:ovis-browser-mine").webRequest.onErrorOccurred({ urls: [`${B}/link`] }, (details) => done(details.error)));
   await clicked.contents.executeJavaScript(`location.href = ${JSON.stringify(`${B}/link`)}; true`);
   result["link"] = { error: await failed, url: clicked.contents.getURL() };

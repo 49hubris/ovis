@@ -92,6 +92,7 @@ describe.skipIf(!linux)("the built-in browser in Electron", () => {
     expect(result.listed).toEqual([{ address: `http://a.localhost:${port}/`, profile: "agent" }]);
     expect(result.page).toEqual({ fetch: "refused", ownFetch: "loaded", redirectedFetch: "refused", socket: "refused", image: "refused", frame: "settled", rebound: "refused", popup: "none", ownPopup: "none" });
     expect(result.popupTabs).toBe(1);
+    expect(result.selectedPopups).toEqual(["agent", "mine"]);
     expect(result.direct).toBe("ERR_BLOCKED_BY_CLIENT");
     expect(result.redirect).not.toBe(`http://b.localhost:${port}/redirected`);
     expect(result.afterClose).toBe(0);
