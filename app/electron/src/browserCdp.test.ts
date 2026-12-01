@@ -281,7 +281,7 @@ describe("the endpoint's tokens and port", () => {
       const door = new BrowserCdpDoor(() => null, join(dir, "tokens"), portFile);
       await door.start();
       const first = door.address;
-      expect(statSync(join(dir, "browser")).mode & 0o777).toBe(0o700);
+      if (process.platform !== "win32") expect(statSync(join(dir, "browser")).mode & 0o777).toBe(0o700);
       // the app quitting: its agents keep their tokens and endpoint
       door.stop(true);
       expect([existsSync(portFile), existsSync(join(dir, "tokens", `${keyA}.token`))]).toEqual([true, true]);
