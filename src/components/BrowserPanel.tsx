@@ -75,7 +75,10 @@ export function BrowserPanel({ tab, onOpened, onClose, canPick = false, onPicked
   // panel gone): an agent never waits on a tab nobody is looking at
   // kept per tab: when another tab is shown, this render already has the new tab, and the left one's cleanup reads its own
   const holding = useRef(new Map<number, boolean>());
-  if (tab !== null) holding.current.set(tab.id, tab.profile === "agent" && tab.held);
+  const held = tab?.profile === "agent" && tab.held;
+  useLayoutEffect(() => {
+    if (id !== null) holding.current.set(id, held);
+  }, [id, held]);
   useEffect(() => {
     if (id === null) return;
     return () => {
@@ -190,7 +193,10 @@ export function BrowserPanel({ tab, onOpened, onClose, canPick = false, onPicked
         </header>
         {tab?.profile === "agent" && <div className={`browser-panel-holder${tab.held ? " is-held" : ""}`}>
           <span>{tab.held ? t("You have control · the agent waits") : t("An agent is using this tab")}</span>
-          <button type="button" className={`btn btn-sm${tab.held ? " btn-primary" : ""}`} onClick={() => holdBrowserTab(tab.id, !tab.held)}>{tab.held ? t("Stop") : t("Take control")}</button>
+          <button type="button" className={`btn btn-sm${tab.held ? " btn-primary" : ""}`} onClick={() => {
+            holding.current.set(tab.id, !tab.held);
+            holdBrowserTab(tab.id, !tab.held);
+          }}>{tab.held ? t("Stop") : t("Take control")}</button>
         </div>}
         {picking && <div className="browser-panel-holder is-held" role="status">
           <span>{t("Click an element on the page to attach it to the chat.")}</span>

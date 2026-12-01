@@ -176,6 +176,20 @@ describe("BrowserPanel tab placement", () => {
     expect(asked.filter(([what]) => what === "hold")).toEqual([["hold", 1, false]]);
   });
 
+  it("gives control back on close even if the desktop has not acknowledged the take-over", async () => {
+    const tab = { ...heldTab, held: false };
+    await renderPanel({
+      ...baseProps, tab,
+      onClose: () => { void page.render(null); },
+    });
+    const take = [...page.container.querySelectorAll("button")].find((button) => button.textContent === "Take control");
+    if (!take) throw new Error("No Take control button");
+    await act(async () => { take.click(); });
+    await renderPanel({ ...baseProps, tab: { ...tab }, onClose: () => { void page.render(null); } });
+    await act(async () => { page.one<HTMLButtonElement>('button[aria-label="Close"]').click(); });
+    expect(asked.filter(([what]) => what === "hold")).toEqual([["hold", 1, true], ["hold", 1, false]]);
+  });
+
   it("pictures a covered tab before it is hidden, so its place shows it as it was", async () => {
     await renderPanel(baseProps);
     asked = [];

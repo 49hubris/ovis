@@ -406,6 +406,10 @@ export class BrowserTabs {
     this.tell();
   }
 
+  releaseHolds(): void {
+    for (const tab of this.tabs.values()) if (tab.held) this.hold(tab.id, false);
+  }
+
   /**
    * Starts a one-shot element pick on a shown tab the person controls (`mine`, or an `agent` tab
    * they hold). Resolves to the picked element (with a cropped PNG) or null when cancelled,
