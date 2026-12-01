@@ -4,6 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as herdr from "./herdr/client.ts";
 import { agentLaunch, forgetBuiltInBrowserToken, keepBuiltInBrowserTokens, moveBuiltInBrowserToken, readBrowserToolSetting, withBrowserTool } from "./agent-launch.ts";
+import * as discovery from "./herdr-core/discovery.ts";
+import * as terminalEnv from "./herdr-core/terminal-env.ts";
+import { HcConnection } from "./herdr-core/connection.ts";
+import * as adapter from "./herdr-core/adapter.ts";
+import { coreDestination } from "./runtime-move-service.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -165,6 +170,40 @@ describe("the built-in browser as an agent's browser tool", () => {
     }
     expect(readdirSync(tokensDir).filter((name) => name.endsWith(".pane")).map((name) => readFileSync(join(tokensDir, name), "utf8"))).toEqual(["other"]);
     expect(existsSync(other)).toBe(true);
+  });
+
+  it("takes back only the destination's browser grant when a move cannot start its agent", async () => {
+    const { dir, tokensDir } = host(true);
+    withBrowserTool("claude", [], "linux", "source");
+    const spies = [
+      spyOn(discovery, "findHc").mockResolvedValue({ bin: "unused", version: "test" }),
+      spyOn(terminalEnv, "userTerminalEnv").mockResolvedValue({}),
+      spyOn(HcConnection.prototype, "call").mockResolvedValue({
+        address: "destination", argv: [], cols: 80, created_ms: 0, cwd: dir, labels: {}, rows: 24, screen: "", state: "live",
+      }),
+      spyOn(adapter, "startHerdrCoreAdapter").mockImplementation(async (_hc, socketPath) => {
+        writeFileSync(socketPath, "");
+        return { socketPath, stop: () => {} };
+      }),
+      spyOn(herdr, "sessionSnapshot").mockResolvedValue({ agents: [], layouts: [], panes: [], protocol: 1, tabs: [], version: "test", workspaces: [] }),
+      spyOn(herdr, "agentStart").mockImplementation(async ({ args }) => {
+        const token = tokenOf(args ?? []);
+        expect(ownerOf(token)).toBe("destination");
+        throw new herdr.HerdrError("agent_start_failed", "destination refused the launch");
+      }),
+    ];
+    try {
+      const destination = await coreDestination(dir, "move-test");
+      try {
+        await expect(destination.start("destination", ["claude", "--resume", "session"])).rejects.toThrow("destination refused the launch");
+        expect(readdirSync(tokensDir)).toHaveLength(2);
+        expect(readdirSync(tokensDir).filter((name) => name.endsWith(".pane")).map((name) => readFileSync(join(tokensDir, name), "utf8"))).toEqual(["source"]);
+      } finally {
+        destination.close();
+      }
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
   });
 
   it("takes back the grant when the launch's MCP config cannot be written", async () => {
