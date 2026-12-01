@@ -295,7 +295,7 @@ export function withBrowserTool(kind: string, args: string[] | undefined, platfo
 function configureBrowserTool(kind: string, args: string[] | undefined, { platform, issue }: { platform: string; issue: () => BrowserGrant | null }): string[] | undefined {
   if (browserTools === null || !isBrowserToolAgent(kind)) return args;
   const tool = browserToolChoices(browserTools.read())[kind];
-  if (tool === undefined) return args;
+  if (tool === undefined || tool === "none") return args;
   let builtIn: BrowserGrant | undefined;
   if (tool === BUILT_IN_BROWSER_TOOL) {
     const launch = issue();

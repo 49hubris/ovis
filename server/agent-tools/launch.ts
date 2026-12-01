@@ -95,7 +95,7 @@ export function launchHarnessTool(pane: string, kind: string, options: { args?: 
     if (isBrowserToolAgent(kind)) {
       const browser = browserToolChoices(options.browsers)[kind];
       const builtIn = browser === BUILT_IN_BROWSER_TOOL ? options.builtIn?.() ?? null : undefined;
-      if (browser && builtIn !== null) {
+      if (browser !== undefined && browser !== "none" && builtIn !== null) {
         const [command, ...rest] = browserToolCommand(browser, options.platform, builtIn);
         tools.push({ name: "ovis-browser", command, args: rest });
       }

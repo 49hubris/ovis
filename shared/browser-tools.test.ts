@@ -54,6 +54,11 @@ describe("the built-in browser tool", () => {
 });
 
 describe("turning the built-in browser on", () => {
+  it("keeps a stored None instead of filling it with the built-in browser", () => {
+    const stored = browserToolChoices({ claude: "none", codex: "playwright" });
+    expect(withBuiltInBrowserTool(stored, true)).toEqual({ claude: "none", codex: "playwright", copilot: "ovis" });
+  });
+
   it("gives every agent with no browser tool the built-in browser and keeps one chosen before", () => {
     expect(withBuiltInBrowserTool({ codex: "playwright" }, true)).toEqual({ claude: "ovis", codex: "playwright", copilot: "ovis" });
   });

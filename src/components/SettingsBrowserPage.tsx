@@ -9,7 +9,7 @@ import { FILE_PANEL_DOCK_QUERY } from "../lib/filePanelWidth.ts";
 import { canReuseExternalLinkTab } from "../lib/externalLink.ts";
 import { builtInBrowserForAgents, hasDesktopBrowser } from "../lib/desktopBrowser.ts";
 import { browserBlockedSites } from "../../shared/browser-policy.ts";
-import { BROWSER_TOOL_AGENTS, BROWSER_TOOL_IDS, BROWSER_TOOLS, BUILT_IN_BROWSER_TOOL, withBuiltInBrowserTool, type BrowserToolId } from "../../shared/browser-tools.ts";
+import { BROWSER_TOOL_AGENTS, BROWSER_TOOL_IDS, BROWSER_TOOLS, BUILT_IN_BROWSER_TOOL, withBuiltInBrowserTool, type BrowserToolChoice } from "../../shared/browser-tools.ts";
 import { LinkBrowserRow } from "./LinkBrowserRow.tsx";
 import { BrowserToolRow } from "./AgentsSettings.tsx";
 import { AgentMark } from "./AgentMark.tsx";
@@ -25,7 +25,7 @@ export function BrowserPage() {
   const filePanelAvailable = useMediaQuery(FILE_PANEL_DOCK_QUERY);
   const local = useMachineId() === "local";
   // the tool Apply gives every agent at once (each row still changes and resets alone)
-  const [every, setEvery] = useState<BrowserToolId | "none" | "">("");
+  const [every, setEvery] = useState<BrowserToolChoice | "">("");
   const offersBuiltIn = settings.builtInBrowser && builtInBrowserForAgents();
   const offered = BROWSER_TOOL_IDS.filter((tool) => tool !== BUILT_IN_BROWSER_TOOL || offersBuiltIn);
   const filledOnOpen = useRef(false);
@@ -60,7 +60,9 @@ export function BrowserPage() {
             <option value="none">{t("None")}</option>
             {offered.map((known) => <option key={known} value={known}>{known === BUILT_IN_BROWSER_TOOL ? t("Ovis built-in browser") : BROWSER_TOOLS[known].name}</option>)}
           </SettingsSelect>
-          <button type="button" className="btn" disabled={bulkChoice === ""} onClick={() => update({ agentBrowserTools: bulkChoice === "none" || bulkChoice === "" ? {} : Object.fromEntries(BROWSER_TOOL_AGENTS.map((agent) => [agent, bulkChoice])) })}>{t("Apply")}</button>
+          <button type="button" className="btn" disabled={bulkChoice === ""} onClick={() => {
+            if (bulkChoice !== "") update({ agentBrowserTools: Object.fromEntries(BROWSER_TOOL_AGENTS.map((agent) => [agent, bulkChoice])) });
+          }}>{t("Apply")}</button>
         </span>
       </SettingsRow>
     </SettingsGroup>}

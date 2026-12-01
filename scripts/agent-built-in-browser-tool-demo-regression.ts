@@ -30,8 +30,10 @@ async function row({ newContext, baseUrl: origin, evidence }: DemoBrowserSession
     const description = await select.evaluate((element) => document.getElementById(element.getAttribute("aria-describedby") ?? "")?.textContent);
     assert.match(description ?? "", /에이전트가 이 앱의 내장 브라우저에서 자기 탭을 씁니다\./);
     if (evidence !== null) await page.screenshot({ path: join(evidence, shot) });
-    await copilot.selectOption("");
-    assert.equal(await copilot.inputValue(), "", "clearing a choice while the page is open does not immediately refill it");
+    await copilot.selectOption("none");
+    await dialog.getByRole("tab").filter({ hasNotText: "브라우저" }).first().click();
+    await dialog.getByRole("tab", { name: "브라우저", exact: true }).click();
+    assert.equal(await copilot.inputValue(), "none", "reopening Browser does not fill an explicit None");
   }
   if (bridge && agentTools && settings["builtInBrowser"] === false && settings["agentBrowserTools"] === undefined) {
     const all = dialog.getByRole("combobox", { name: "모든 에이전트에 브라우저 도구", exact: true });
@@ -43,6 +45,13 @@ async function row({ newContext, baseUrl: origin, evidence }: DemoBrowserSession
     await all.selectOption("ovis");
     await dialog.getByRole("button", { name: "적용", exact: true }).click();
     assert.equal(await codex.inputValue(), "ovis", "bulk Apply can still replace an explicit tool");
+    await all.selectOption("none");
+    await dialog.getByRole("button", { name: "적용", exact: true }).click();
+    const toggle = dialog.getByRole("switch", { name: "내장 브라우저", exact: true });
+    await toggle.click();
+    await toggle.click();
+    assert.deepEqual(await Promise.all([select.inputValue(), codex.inputValue(), copilot.inputValue()]),
+      ["none", "none", "none"], "turning the built-in browser back on keeps bulk None");
   }
   await context.close();
   return options;

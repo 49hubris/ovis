@@ -32,8 +32,9 @@ export const BROWSER_TOOL_IDS = [...Object.keys(BROWSER_TOOLS), BUILT_IN_BROWSER
 
 export const BROWSER_TOOL_AGENTS = ["claude", "codex", "copilot"] as const;
 export type BrowserToolAgent = (typeof BROWSER_TOOL_AGENTS)[number];
-/** the shared setting `agentBrowserTools`: an agent that is absent gets none */
-export type BrowserToolChoices = Partial<Record<BrowserToolAgent, BrowserToolId>>;
+export type BrowserToolChoice = BrowserToolId | "none";
+/** An absent agent can receive a default; an explicit "none" cannot. */
+export type BrowserToolChoices = Partial<Record<BrowserToolAgent, BrowserToolChoice>>;
 
 /** the name the tool's MCP server has in the agent, so the user's own servers of the same tool keep theirs */
 export const BROWSER_TOOL_SERVER = "ovis-browser";
@@ -41,13 +42,13 @@ export const BROWSER_TOOL_SERVER = "ovis-browser";
 export const isBrowserToolAgent = (kind: string): kind is BrowserToolAgent => (BROWSER_TOOL_AGENTS as readonly string[]).includes(kind);
 const isBrowserTool = (value: unknown): value is BrowserToolId => typeof value === "string" && (BROWSER_TOOL_IDS as readonly string[]).includes(value);
 
-/** the choices kept from a stored value: only a known tool for an agent that takes one */
+/** the choices kept from a stored value: None or a known tool for an agent that takes one */
 export function browserToolChoices(value: unknown): BrowserToolChoices {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
   const choices: BrowserToolChoices = {};
   for (const agent of BROWSER_TOOL_AGENTS) {
     const tool = (value as Record<string, unknown>)[agent];
-    if (isBrowserTool(tool)) choices[agent] = tool;
+    if (tool === "none" || isBrowserTool(tool)) choices[agent] = tool;
   }
   return choices;
 }
