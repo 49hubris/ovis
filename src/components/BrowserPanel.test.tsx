@@ -159,6 +159,9 @@ describe("BrowserPanel tab placement", () => {
   beforeEach(() => {
     asked = [];
     installBridge({
+      current: () => Promise.resolve(null),
+      onChange: () => () => undefined,
+      close: () => undefined,
       show: (id: number) => asked.push(["show", id]),
       hide: () => asked.push(["hide"]),
       hold: (id: number, held: boolean) => asked.push(["hold", id, held]),

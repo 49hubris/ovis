@@ -1,5 +1,5 @@
 /**
- * The built-in browser as an agent's browser tool (Settings, Agents, Claude Code): offered only in the desktop app
+ * The built-in browser as an agent's browser tool (Settings → Browser): offered only in the desktop app
  * while its Built-in browser setting is on and the app can let agents in (not on Windows yet), with its own description. The desktop bridge is stood in by the page.
  * UI_EVIDENCE_DIR keeps captures.
  */
@@ -17,15 +17,29 @@ async function row({ newContext, baseUrl: origin, evidence }: DemoBrowserSession
   await page.goto(origin);
   await page.locator(".conn-live").waitFor();
   await page.keyboard.press("ControlOrMeta+Shift+Comma");
-  await page.getByRole("dialog").first().getByText("에이전트", { exact: true }).first().click();
-  await page.getByText("Claude Code", { exact: true }).first().click();
-  const select = page.getByLabel("브라우저 도구", { exact: true });
+  const dialog = page.getByRole("dialog").first();
+  await dialog.getByRole("tab", { name: "브라우저", exact: true }).click();
+  const select = dialog.getByRole("combobox", { name: "Claude Code", exact: true });
   await select.scrollIntoViewIfNeeded();
   const options = await select.locator("option").evaluateAll((all) => all.map((option) => option.textContent + ((option as HTMLOptionElement).disabled ? " (disabled)" : "")));
   if (shot !== null) {
     await select.selectOption("ovis");
-    await page.getByText("에이전트가 이 앱의 내장 브라우저에서 자기 탭을 씁니다.", { exact: false }).waitFor();
+    const description = await select.evaluate((element) => document.getElementById(element.getAttribute("aria-describedby") ?? "")?.textContent);
+    assert.match(description ?? "", /에이전트가 이 앱의 내장 브라우저에서 자기 탭을 씁니다\./);
     if (evidence !== null) await page.screenshot({ path: join(evidence, shot) });
+  }
+  if (bridge && agentTools && settings["builtInBrowser"] === false && settings["agentBrowserTools"] === undefined) {
+    const codex = dialog.getByRole("combobox", { name: "Codex", exact: true });
+    const copilot = dialog.getByRole("combobox", { name: "GitHub Copilot", exact: true });
+    const all = dialog.getByRole("combobox", { name: "모든 에이전트에 브라우저 도구", exact: true });
+    assert.equal(await all.locator('option[value="ovis"]').count(), 0, "the bulk tool cannot choose the built-in browser while off");
+    await codex.selectOption("playwright");
+    await dialog.getByRole("switch", { name: "내장 브라우저", exact: true }).click();
+    assert.deepEqual(await Promise.all([select.inputValue(), codex.inputValue(), copilot.inputValue()]),
+      ["ovis", "playwright", "ovis"], "turning on fills only unset browser tools");
+    await all.selectOption("ovis");
+    await dialog.getByRole("button", { name: "적용", exact: true }).click();
+    assert.equal(await codex.inputValue(), "ovis", "bulk Apply can still replace an explicit tool");
   }
   await context.close();
   return options;
