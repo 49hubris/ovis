@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, setSystemTime, spyOn } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import * as herdr from "./herdr/client.ts";
 import { agentLaunch, forgetBuiltInBrowserToken, keepBuiltInBrowserTokens, moveBuiltInBrowserToken, readBrowserToolSetting, withBrowserTool } from "./agent-launch.ts";
 import * as discovery from "./herdr-core/discovery.ts";
@@ -67,7 +67,8 @@ describe("the built-in browser as an agent's browser tool", () => {
     const args = withBrowserTool("codex", ["--", "do it"], "linux", "p8")!;
     expect(args[0]).toBe("-c");
     expect(args[1]).toBe("mcp_servers.ovis-browser.command='/opt/ovis/ovis-server'");
-    expect(args[3]).toMatch(new RegExp(`^mcp_servers\\.ovis-browser\\.args=\\['browser-mcp','--socket','${join(dir, "broker.sock").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}','--token-file','${tokensDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/[0-9a-f]{32}\\.token'\\]$`));
+    const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    expect(args[3]).toMatch(new RegExp(`^mcp_servers\\.ovis-browser\\.args=\\['browser-mcp','--socket','${escape(join(dir, "broker.sock"))}','--token-file','${escape(tokensDir + sep)}[0-9a-f]{32}\\.token'\\]$`));
     expect(args.slice(4)).toEqual(["--", "do it"]);
   });
 
