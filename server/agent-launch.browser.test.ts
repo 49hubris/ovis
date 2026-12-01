@@ -87,6 +87,32 @@ describe("the built-in browser as an agent's browser tool", () => {
     expect(existsSync(tokensDir)).toBe(false);
   });
 
+  it("gives the first launch the browser tool when the desktop opens its socket just after enable", async () => {
+    const { dir, tokensDir } = host(true, "missing");
+    const socket = join(dir, "broker.sock");
+    let opening = false;
+    readBrowserToolSetting(() => ({ claude: "ovis" }), join(dir, "browser tools"), {
+      socket, tokensDir, command: ["/opt/ovis/ovis-server", "browser-mcp"],
+      enabled: () => {
+        if (!opening) {
+          opening = true;
+          queueMicrotask(() => writeFileSync(socket, ""));
+        }
+        return true;
+      },
+    });
+    const start = spyOn(herdr, "agentStart").mockResolvedValue(undefined);
+    try {
+      const result = await agentLaunch("p9", { kind: "claude", name: "claude-p9", args: [] }, undefined, undefined, { platform: "linux" });
+      expect(result.agent_started).toBe(true);
+      const args = start.mock.calls[0]?.[0].args ?? [];
+      expect(args).toContain("--mcp-config");
+      expect(existsSync(tokenOf(args))).toBe(true);
+    } finally {
+      start.mockRestore();
+    }
+  });
+
   it("takes back the tokens of panes a snapshot no longer lists, but not one issued or moved after it was asked for", () => {
     const { tokensDir } = host(true);
     setSystemTime(new Date(1_000));

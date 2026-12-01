@@ -153,9 +153,11 @@ function writeAnew(file: string, text: string): void {
  */
 type BrowserGrant = BuiltInBrowserLaunch & { key: string; revoke: () => void };
 
+const BROWSER_PANE_ID = /^[A-Za-z0-9_-]{1,120}$/;
+
 function builtInLaunch(host: BuiltInBrowserHost, paneId: string): BrowserGrant | null {
   // no socket where the app said it would be (the app not up): the agent starts without the tool, and no token is written
-  if (host.socket === null || !host.enabled() || !/^[A-Za-z0-9_-]{1,120}$/.test(paneId) || !existsSync(host.socket)) return null;
+  if (host.socket === null || !host.enabled() || !BROWSER_PANE_ID.test(paneId) || !existsSync(host.socket)) return null;
   const key = randomBytes(16).toString("hex");
   const tokenFile = join(host.tokensDir, `${key}.token`);
   if ([host.socket, tokenFile, ...host.command].some((part) => part.includes("'"))) return null;
@@ -264,6 +266,18 @@ function builtInBrowserFor(kind: string, paneId: string | undefined): BrowserGra
   return launch;
 }
 
+async function waitForBrowserSocket(kind: string, paneId: string): Promise<void> {
+  const tools = browserTools;
+  if (tools === null) return;
+  const host = tools.builtIn;
+  if (!host?.socket || !isBrowserToolAgent(kind) || !BROWSER_PANE_ID.test(paneId) || hcMachine() !== null
+    || browserToolChoices(tools.read())[kind] !== BUILT_IN_BROWSER_TOOL) return;
+  // Electron watches the preferences once a second. Let it catch up to a just-saved enable,
+  // without holding the launch indefinitely when the desktop isn't running.
+  const until = performance.now() + 3000;
+  while (!existsSync(host.socket) && host.enabled() && performance.now() < until) await Bun.sleep(50);
+}
+
 export function withBrowserTool(kind: string, args: string[] | undefined, platform: string, paneId?: string): string[] | undefined {
   let revoke = () => {};
   try {
@@ -352,6 +366,7 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
       const given = typeof agent.name === "string" && agent.name.length > 0 ? agent.name : null;
       // on Windows a Claude Code's inline JSON --settings goes as a file's path (server/claude-settings-file.ts)
       const platform = options.platform ?? process.platform;
+      await waitForBrowserSocket(kind, paneId);
       const issue = () => {
         const grant = builtInBrowserFor(kind, paneId);
         if (grant !== null) {
