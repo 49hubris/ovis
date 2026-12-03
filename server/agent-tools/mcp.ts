@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 import { BROWSER_CALLS, FAP_CALL_SCHEMAS, FAP_CONTRACT, FAP_FACE, LEGACY_CONTRACT, VIEW_VERBS, browserCall, fapCallName, harnessVerb, isRecord, legacyVerb, refuse, type Contract } from "../../shared/harness-tool.ts";
 import { callProblem, faceAnswer, faceCalls } from "./fap-face.ts";
+import { fail } from "./fap-errors.ts";
 import { BROWSER_SKILL, HARNESS_SKILL } from "../../shared/harness-skill.ts";
 import { lineCall } from "../line-call.ts";
 
@@ -23,12 +24,20 @@ export async function callHarness(door: ToolDoor, verb: string, args: unknown, c
 /** A refusal made here, before the hub answered, in the envelope the caller asked for. */
 const inContract = (contract: Contract, reply: Record<string, unknown>): Record<string, unknown> => contract === FAP_FACE ? faceAnswer(reply) as Record<string, unknown> : reply;
 
+/** What a caller is told when no Ovis listens at the socket it was given: nothing was sent, and what to change. */
+export interface NoOvis { readonly message: string; readonly next_action: string }
+/** the socket Ovis itself named (an agent's MCP door): that Ovis is gone, or its agent tools did not start */
+const OVIS_GONE: NoOvis = { message: "Ovis is not running on this PC, or its agent tool socket did not open: nothing was sent.", next_action: "Do not retry now: a person opens Ovis, or quits and reopens it." };
+const noOvis = (contract: Contract, why: NoOvis): Record<string, unknown> => contract === FAP_FACE
+  ? { ...fail("device_unavailable", why.message, why.next_action, { ovis_code: "unavailable" }) }
+  : refuse("unavailable", `${why.message} ${why.next_action}`);
+
 /**
  * A call with no token from a pane hc started: the server tells the pane from this process itself (hub.ts paneCall).
  * Only the owner's own private socket is called, so the task never goes to a socket another account put there.
  */
-export async function callAsPane(socket: string, verb: string, args: unknown, hint: string | undefined, contract: Contract = FAP_CONTRACT) {
-  if (!ownSocket(socket)) return inContract(contract, refuse("unavailable", "Ovis is not running on this PC, or its agent tools are off."));
+export async function callAsPane(socket: string, verb: string, args: unknown, hint: string | undefined, contract: Contract = FAP_CONTRACT, absent: NoOvis = OVIS_GONE) {
+  if (!ownSocket(socket)) return noOvis(contract, absent);
   return hubCall(socket, paneAuthority(hint), verb, args, contract);
 }
 const paneAuthority = (hint: string | undefined) => ({ principal: "pane", ...(hint && /^[A-Za-z0-9_-]{1,64}$/.test(hint) ? { pane_hint: hint } : {}) });
@@ -44,13 +53,13 @@ function ownSocket(socket: string): boolean {
  * goes to `onLine` as it comes, until the hub or the caller ends the connection. A dropped stream is not reopened here:
  * the caller reconnects with the last `epoch` and `seq` it saw, and gets what it missed.
  */
-export async function streamEvents(to: { door: ToolDoor } | { pane: string; hint: string | undefined }, args: object, onLine: (line: Record<string, unknown>) => void, contract: Contract = FAP_CONTRACT): Promise<void> {
+export async function streamEvents(to: { door: ToolDoor } | { pane: string; hint: string | undefined; absent?: NoOvis }, args: object, onLine: (line: Record<string, unknown>) => void, contract: Contract = FAP_CONTRACT): Promise<void> {
   let authority: object, socket: string;
   if ("door" in to) {
     try { authority = { token: readFileSync(to.door.tokenFile, "utf8").trim() }; } catch { onLine(inContract(contract, refuse("not_granted", "This run has no current token."))); return; }
     socket = to.door.socket;
   } else {
-    if (!ownSocket(to.pane)) { onLine(inContract(contract, refuse("unavailable", "Ovis is not running on this PC, or its agent tools are off."))); return; }
+    if (!ownSocket(to.pane)) { onLine(noOvis(contract, to.absent ?? OVIS_GONE)); return; }
     authority = paneAuthority(to.hint); socket = to.pane;
   }
   const { promise, resolve } = Promise.withResolvers<void>();
