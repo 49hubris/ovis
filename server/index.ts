@@ -477,12 +477,15 @@ export function createServer(
   // (server/browser-host/download.ts)
   const desktopApp = process.env["OVIS_DESKTOP_APP"] === "1";
   const browserDir = join(stateDir, "browser");
+  // prototype: the person's own browser (its DevToolsActivePort file, or http://127.0.0.1:<port>) in place of one the
+  // server starts; a "Browser agents use" setting would name it
+  const browserAttach = desktopApp ? null : process.env["OVIS_BROWSER_ATTACH"] || null;
   const installedBrowser = desktopApp ? null : chromeProgram(process.platform, process.env);
   const testingPlatform = desktopApp || installedBrowser !== null ? null : cftPlatform(process.platform, process.arch);
   const chromeDownload = testingPlatform === null ? null : new ChromeDownload(browserDir, testingPlatform);
   const browserProgram = (): string | null => installedBrowser ?? chromeDownload?.installed() ?? null;
-  const serverBrowser = installedBrowser === null && chromeDownload === null ? null : new ServerBrowser({
-    dir: browserDir, tokensDir: join(stateDir, BROWSER_TOKENS_DIR), program: browserProgram,
+  const serverBrowser = browserAttach === null && installedBrowser === null && chromeDownload === null ? null : new ServerBrowser({
+    dir: browserDir, tokensDir: join(stateDir, BROWSER_TOKENS_DIR), program: browserProgram, attach: () => browserAttach,
     enabled: () => preferences.get().settings.builtInBrowser === true,
     rules: {
       policy: () => ({
@@ -499,7 +502,7 @@ export function createServer(
   // set once the server stops: a download that ends after that opens nothing
   let browserStopped = false;
   const followBrowserSetting = (): void => {
-    const on = preferences.get().settings.builtInBrowser === true && browserProgram() !== null;
+    const on = preferences.get().settings.builtInBrowser === true && (browserAttach !== null || browserProgram() !== null);
     if (serverBrowser === null || browserStopped || on === serverBrowserOn) return;
     serverBrowserOn = on;
     if (on) serverBrowser.start().catch((error: unknown) => console.error(`The server's browser endpoint did not open: ${error instanceof Error ? error.message : String(error)}`));
