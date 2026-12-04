@@ -2,7 +2,7 @@ import { describe, expect, it, spyOn } from "bun:test";
 import {
   decodeFrame, encodeFrame, FrameType, HTTP_END_FLAGS, LIMITS_V1,
   MAX_FRAME_BYTES, MAX_LARGE_WS_MESSAGE_BYTES, MuxProtocolError, REQUEST_HEADERS, RESPONSE_HEADERS,
-  KEY_PROOF_FEATURE, SESSION_ERRORS, STREAM_ERRORS, validateHeaders, validateTarget, WS_DATA_FLAGS,
+  KEY_PROOF_FEATURE, SESSION_ERRORS, STREAM_ERRORS, toFrameArrayBuffer, validateHeaders, validateTarget, WS_DATA_FLAGS,
   WS_CONTINUATION_CAPACITY, WS_START_CAPACITY,
 } from "./relay-mux.ts";
 import type { HeaderList, MuxFrame, SessionError } from "./relay-mux.ts";
@@ -448,5 +448,36 @@ describe("the members an Ovis from 0.5.10 to 0.5.13 sent for the account's signe
     expect(decodeFrame(wire(FrameType.PAIR_REQUEST, JSON.stringify({ ...pair, list_enc: spki, list_card: "A".repeat(86) }), 0, 0)).payload).toEqual(pair);
     const ok = { session_id: "a".repeat(32), device_id: "b".repeat(16), role: "drive" as const };
     expect(decodeFrame(wire(FrameType.AUTH_OK, JSON.stringify({ ...ok, list: { id: "c".repeat(64), seq: 7, hash: "d".repeat(64) } }), 0, 0)).payload).toEqual(ok);
+  });
+});
+
+describe("toFrameArrayBuffer", () => {
+  it("reuses exact-span Uint8Array backing buffers and copies Buffer/Uint8Array subviews tightly", () => {
+    const encoded = encodeFrame({ type: FrameType.PING, flags: 0, stream_id: 0, payload: 1n });
+    expect<ArrayBufferLike>(toFrameArrayBuffer(encoded)).toBe(encoded.buffer);
+
+    const backing = Buffer.alloc(32, 0xaa);
+    backing.set(encoded, 5);
+    const offsetBuffer = backing.subarray(5, 5 + encoded.byteLength);
+    const fromOffsetBuffer = toFrameArrayBuffer(offsetBuffer);
+    expect(fromOffsetBuffer.byteLength).toBe(encoded.byteLength);
+    expect(Array.from(new Uint8Array(fromOffsetBuffer))).toEqual(Array.from(encoded));
+
+    const zeroBacking = Buffer.alloc(32, 0xbb);
+    zeroBacking.set(encoded, 0);
+    const shortZeroBuffer = zeroBacking.subarray(0, encoded.byteLength);
+    const fromShortZeroBuffer = toFrameArrayBuffer(shortZeroBuffer);
+    expect(fromShortZeroBuffer.byteLength).toBe(encoded.byteLength);
+    expect(Array.from(new Uint8Array(fromShortZeroBuffer))).toEqual(Array.from(encoded));
+
+    const u8Backing = new Uint8Array(32).fill(0xcc);
+    u8Backing.set(encoded, 4);
+    const fromOffsetU8 = toFrameArrayBuffer(u8Backing.subarray(4, 4 + encoded.byteLength));
+    expect(fromOffsetU8.byteLength).toBe(encoded.byteLength);
+    expect(Array.from(new Uint8Array(fromOffsetU8))).toEqual(Array.from(encoded));
+
+    const fromShortZeroU8 = toFrameArrayBuffer(u8Backing.subarray(0, encoded.byteLength));
+    expect(fromShortZeroU8.byteLength).toBe(encoded.byteLength);
+    expect(Array.from(new Uint8Array(fromShortZeroU8))).toEqual(Array.from(u8Backing.subarray(0, encoded.byteLength)));
   });
 });

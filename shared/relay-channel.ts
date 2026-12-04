@@ -7,7 +7,7 @@ import { ACCOUNT_APPROVAL } from "./relay-mux.ts";
 import { channelBinding, openClientSecureChannel } from "./relay-e2ee.ts";
 import { fromBase64Url, PAIR_APPROVAL_MS, pairCommitment, pairDigits, randomPairNonce, toBase64Url } from "./relay-pair-sas.ts";
 import type { SecureChannel, Transport } from "./relay-e2ee.ts";
-import { ACCOUNT_FEATURE, ACCOUNT_LISTING_ERRORS, ACCOUNT_OPENS_ALL_FEATURE, decodeFrame, DIRECT_CARRIER, DIRECT_TAILNET, FrameType, isDirectCarrier, isTailnetCarrier, KEY_PROOF_FEATURE, LARGE_WS_MESSAGES, LIMITS_V1, MuxProtocolError, PAIR_INTENT_ACCOUNT, PAIR_INTENT_PC, PAIR_INTENT_VOUCHED, PAIR_PC_PROOF, PAIR_SAS_FEATURE, PC_CODE_ACCOUNT_ONLY, RELAY_HINTS, RELAY_PROTOCOL, SERVER_TIME_HEADER } from "./relay-mux.ts";
+import { ACCOUNT_FEATURE, ACCOUNT_LISTING_ERRORS, ACCOUNT_OPENS_ALL_FEATURE, decodeFrame, DIRECT_CARRIER, DIRECT_TAILNET, FrameType, isDirectCarrier, isTailnetCarrier, KEY_PROOF_FEATURE, LARGE_WS_MESSAGES, LIMITS_V1, MuxProtocolError, PAIR_INTENT_ACCOUNT, PAIR_INTENT_PC, PAIR_INTENT_VOUCHED, PAIR_PC_PROOF, PAIR_SAS_FEATURE, PC_CODE_ACCOUNT_ONLY, RELAY_HINTS, RELAY_PROTOCOL, SERVER_TIME_HEADER, toFrameArrayBuffer } from "./relay-mux.ts";
 import { hintedRelay, hintedRelays, relayCandidates } from "./relay-regions.ts";
 import { MuxEngine, MUX_SETUP_MS } from "./relay-mux-engine.ts";
 import type { MuxOptions, SessionFrame } from "./relay-mux-engine.ts";
@@ -529,7 +529,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         if (!secure.isOpen()) return;
         const carrier = secure;
         mux = new MuxEngine({
-          role: "client", send: (bytes) => carrier.send(bytes.slice().buffer),
+          role: "client", send: (bytes) => carrier.send(toFrameArrayBuffer(bytes)),
           close: () => stop(new MuxProtocolError("internal_error", "Relay mux closed")),
           clock: { now: () => performance.now(), setTimeout: (callback, ms) => {
             const timer = setTimeout(() => {
@@ -538,7 +538,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
             }, ms);
             return () => clearTimeout(timer);
           } },
-          outboundWireByteLength: (bytes) => carrier.outboundWireByteLength(bytes.slice().buffer),
+          outboundWireByteLength: (bytes) => carrier.outboundWireByteLength(toFrameArrayBuffer(bytes)),
           routingOverhead: 0, maxWireMessageBytes: 65536, limits, requestTimeoutMs: options.requestTimeoutMs,
           onClose: (error) => stop(error),
         });

@@ -127,9 +127,12 @@ export const RESPONSE_HEADERS = [
 export const RELAY_RESOURCE_ROUTES = ["fs/file", "fs/favicon", "pane/conversation/image", "browser/results/[A-Za-z0-9_-]{1,64}"] as const;
 /** Also stamped into the classic service worker, from this one allowlist. Never decode the query. */
 export const RELAY_RESOURCE_TARGET = `^/api/(?:machines/(?!(?:\\.|%2[eE]){1,2}/)(?:[A-Za-z0-9_!~*'().-]|%[0-9A-Fa-f]{2})+/)?(?:${RELAY_RESOURCE_ROUTES.join("|")})(?:\\?[^#\\r\\n]*)?$(?![\\s\\S])`;
+const RELAY_RESOURCE_TARGET_RE = new RegExp(RELAY_RESOURCE_TARGET);
+const UTF8_ENCODER = new TextEncoder();
+const UTF8_DECODER_FATAL = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 export function isRelayResourceTarget(target: string): boolean {
-  return new RegExp(RELAY_RESOURCE_TARGET).test(target);
+  return RELAY_RESOURCE_TARGET_RE.test(target);
 }
 
 export function relayResourcePath(serverId: string, target: string): string {
@@ -505,7 +508,7 @@ function wsFragment(flags: number, data: Uint8Array, total: unknown): Payloads[0
 /** Iterative scan catches escaped duplicate keys, including unknown nested metadata. */
 function parseMetadata(bytes: Uint8Array): unknown {
   let source: string;
-  try { source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); }
+  try { source = UTF8_DECODER_FATAL.decode(bytes); }
   catch (error) {
     if (error instanceof TypeError) throw new MuxProtocolError("protocol_error", "Invalid UTF-8 metadata");
     throw error;
@@ -542,25 +545,28 @@ export function decodeFrame(bytes: Uint8Array, filterRequestHeaders = false): Mu
   // These gates precede views, slices, UTF-8 decoding and JSON parsing.
   requireProtocol(bytes instanceof Uint8Array && bytes.byteLength >= ENVELOPE_BYTES && bytes.byteLength <= MAX_FRAME_BYTES, "Invalid frame length");
   if (bytes[0] !== RELAY_PROTOCOL) throw new MuxProtocolError("unsupported_version", "Unsupported envelope version");
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const flags = view.getUint16(2);
-  const stream_id = view.getUint32(4);
+  const flags = (bytes[2]! << 8) | bytes[3]!;
+  const stream_id = ((bytes[4]! << 24) | (bytes[5]! << 16) | (bytes[6]! << 8) | bytes[7]!) >>> 0;
   const type = envelope(bytes[1], flags, stream_id, bytes.byteLength);
   const payload = bytes.subarray(ENVELOPE_BYTES);
   switch (type) {
     case FrameType.HTTP_ACCEPT: case FrameType.HTTP_STOP_REQUEST:
       requireProtocol(payload.byteLength === 0, "Expected empty payload");
       return { type, flags, stream_id, payload: null };
-    case FrameType.PING: case FrameType.PONG: case FrameType.RECEIVED: case FrameType.CREDIT:
+    case FrameType.PING: case FrameType.PONG: case FrameType.RECEIVED: case FrameType.CREDIT: {
       requireProtocol(payload.byteLength === 8, "Expected u64");
-      return { type, flags, stream_id, payload: view.getBigUint64(8) };
+      const hi = ((bytes[8]! << 24) | (bytes[9]! << 16) | (bytes[10]! << 8) | bytes[11]!) >>> 0;
+      const lo = ((bytes[12]! << 24) | (bytes[13]! << 16) | (bytes[14]! << 8) | bytes[15]!) >>> 0;
+      return { type, flags, stream_id, payload: (BigInt(hi) << 32n) | BigInt(lo) };
+    }
     case FrameType.HTTP_DATA:
       requireProtocol(payload.byteLength > 0, "Empty DATA forbidden");
       return { type, flags, stream_id, payload };
     case FrameType.WS_DATA: {
       const start = !!(flags & WS_DATA_FLAGS.START);
       requireProtocol(!start || payload.byteLength >= 4, "Missing START length");
-      return { type, flags, stream_id, payload: wsFragment(flags, start ? payload.subarray(4) : payload, start ? view.getUint32(8) : undefined) };
+      const total = start ? (((bytes[8]! << 24) | (bytes[9]! << 16) | (bytes[10]! << 8) | bytes[11]!) >>> 0) : undefined;
+      return { type, flags, stream_id, payload: wsFragment(flags, start ? payload.subarray(4) : payload, total) };
     }
     default: return metadata(type, flags, stream_id, parseMetadata(payload), filterRequestHeaders);
   }
@@ -571,7 +577,7 @@ function jsonBytes(value: unknown): number {
     let size = 2;
     for (let i = 0; i < value.length; i++) {
       const c = value.charCodeAt(i);
-      if (c === 34 || c === 92 || [8, 9, 10, 12, 13].includes(c)) size += 2;
+      if (c === 34 || c === 92 || c === 8 || c === 9 || c === 10 || c === 12 || c === 13) size += 2;
       else if (c < 32) size += 6;
       else if (c >= 0xd800 && c <= 0xdbff && i + 1 < value.length && value.charCodeAt(i + 1) >= 0xdc00 && value.charCodeAt(i + 1) <= 0xdfff) { size += 4; i++; }
       else if (c >= 0xd800 && c <= 0xdfff) size += 6;
@@ -614,15 +620,36 @@ export function encodeFrame(frame: MuxFrame): Uint8Array {
   }
   envelope(type, flags, stream_id, size + ENVELOPE_BYTES);
   const result = new Uint8Array(size + ENVELOPE_BYTES);
-  const view = new DataView(result.buffer);
   result[0] = RELAY_PROTOCOL; result[1] = type;
-  view.setUint16(2, flags); view.setUint32(4, stream_id);
-  if (typeof payload === "bigint") view.setBigUint64(8, payload);
-  else if (payload instanceof Uint8Array) {
-    if (startLength !== undefined) view.setUint32(8, startLength);
+  result[2] = (flags >>> 8) & 0xff; result[3] = flags & 0xff;
+  result[4] = (stream_id >>> 24) & 0xff; result[5] = (stream_id >>> 16) & 0xff;
+  result[6] = (stream_id >>> 8) & 0xff; result[7] = stream_id & 0xff;
+  if (typeof payload === "bigint") {
+    const hi = Number(payload >> 32n);
+    const lo = Number(payload & 0xffffffffn);
+    result[8] = (hi >>> 24) & 0xff; result[9] = (hi >>> 16) & 0xff; result[10] = (hi >>> 8) & 0xff; result[11] = hi & 0xff;
+    result[12] = (lo >>> 24) & 0xff; result[13] = (lo >>> 16) & 0xff; result[14] = (lo >>> 8) & 0xff; result[15] = lo & 0xff;
+  } else if (payload instanceof Uint8Array) {
+    if (startLength !== undefined) {
+      result[8] = (startLength >>> 24) & 0xff; result[9] = (startLength >>> 16) & 0xff;
+      result[10] = (startLength >>> 8) & 0xff; result[11] = startLength & 0xff;
+    }
     result.set(payload, startLength === undefined ? 8 : 12);
   } else if (payload !== null) {
-    new TextEncoder().encodeInto(JSON.stringify(payload), result.subarray(8));
+    UTF8_ENCODER.encodeInto(JSON.stringify(payload), result.subarray(8));
   }
   return result;
+}
+
+/**
+ * Returns a tightly sized ArrayBuffer containing `bytes`, reusing its backing store only when
+ * `bytes` spans the entire ArrayBuffer (zero-copy for `encodeFrame()` output). Falls back to
+ * `new Uint8Array(bytes).buffer` rather than `bytes.slice().buffer`, because Node/Bun
+ * `Buffer.slice()` returns an aliased view of the full backing store.
+ */
+export function toFrameArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  if (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength && bytes.buffer instanceof ArrayBuffer) {
+    return bytes.buffer;
+  }
+  return new Uint8Array(bytes).buffer;
 }

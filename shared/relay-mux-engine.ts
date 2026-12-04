@@ -16,6 +16,57 @@ const CLIENT_SETUP: readonly number[] = [FrameType.HELLO, FrameType.AUTH, FrameT
 type Traffic = "interactive" | "bulk" | "control";
 type CancelTimer = () => void;
 const U64_MAX = 0xffffffffffffffffn;
+const UTF8_ENCODER = new TextEncoder();
+const UTF8_DECODER_FATAL = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+class FifoQueue<T> {
+  private items: (T | undefined)[] = [];
+  private head = 0;
+
+  get length(): number { return this.items.length - this.head; }
+  peek(): T | undefined { return this.head < this.items.length ? this.items[this.head] : undefined; }
+  push(item: T): void { this.items.push(item); }
+  shift(): T | undefined {
+    if (this.head >= this.items.length) return undefined;
+    const item = this.items[this.head];
+    this.items[this.head] = undefined;
+    this.head += 1;
+    if (this.head === this.items.length) {
+      this.items.length = 0;
+      this.head = 0;
+    } else if (this.head >= 64 && this.head * 2 >= this.items.length) {
+      this.items = this.items.slice(this.head);
+      this.head = 0;
+    }
+    return item;
+  }
+  drain(): T[] {
+    if (this.head >= this.items.length) return [];
+    const out = (this.head === 0 ? this.items.slice() : this.items.slice(this.head)) as T[];
+    this.items.length = 0;
+    this.head = 0;
+    return out;
+  }
+  removeFirst(predicate: (item: T) => boolean): T | undefined {
+    for (let i = this.head; i < this.items.length; i += 1) {
+      const item = this.items[i] as T;
+      if (predicate(item)) {
+        if (i === this.head) return this.shift();
+        this.items.splice(i, 1);
+        return item;
+      }
+    }
+    return undefined;
+  }
+  at(index: number): T | undefined {
+    if (index < 0 || this.head + index >= this.items.length) return undefined;
+    return this.items[this.head + index];
+  }
+  *[Symbol.iterator](): IterableIterator<T> {
+    for (let i = this.head; i < this.items.length; i += 1) yield this.items[i] as T;
+  }
+  clear(): void { this.items.length = 0; this.head = 0; }
+}
 export const MUX_SETUP_MS = 10_000;
 const KiB = 1024;
 const MiB = 1024 * KiB;
@@ -113,12 +164,16 @@ class Bucket {
   }
 }
 
+const ASSIGN_STREAM_ID = Symbol("assignStreamId");
+const ENQUEUE_PREPARED = Symbol("enqueuePrepared");
+const ENQUEUE_CONTROL_PREPARED = Symbol("enqueueControlPrepared");
+
 abstract class MuxStream {
-  id: number | undefined;
+  private _id: number | undefined;
   readonly generation: number;
   readonly traffic: "interactive" | "bulk";
   readonly terminal: boolean;
-  readonly queue: Entry[] = [];
+  readonly queue = new FifoQueue<Entry>();
   sent = 0n;
   peerConsumed = 0n;
   received = 0n;
@@ -147,6 +202,8 @@ abstract class MuxStream {
     this.traffic = classify(request);
     this.terminal = request.target.split("?")[0]?.startsWith("/ws") ?? false;
   }
+  get id(): number | undefined { return this._id; }
+  [ASSIGN_STREAM_ID](id: number | undefined): void { this._id = id; }
   get live(): boolean {
     return !this.cancelled && !this.retired && this.engine.generation === this.generation && this.engine.active;
   }
@@ -176,7 +233,7 @@ export class HttpStream extends MuxStream {
   incomingLength: bigint | undefined;
   expectedOutgoing: bigint | undefined;
   sse = false;
-  private readonly chunks: Uint8Array[] = [];
+  private readonly chunks = new FifoQueue<Uint8Array>();
   private controller: ReadableStreamDefaultController<Uint8Array> | undefined;
   private readPending: (() => void) | undefined;
   private bodyClosed = false;
@@ -210,7 +267,7 @@ export class HttpStream extends MuxStream {
     check(this.engine.options.role === "server" && !this.final, "Invalid response headers");
     if (!this.live) return;
     const frame: MuxFrame = { type: FrameType.HTTP_HEADERS, flags: 0, stream_id: this.id ?? 1, payload: { status, headers } };
-    encodeFrame(frame);
+    const encoded = encodeFrame(frame);
     if (status < 200) {
       check(++this.informational <= 8, "Too many informational responses");
     } else {
@@ -219,7 +276,7 @@ export class HttpStream extends MuxStream {
       this.expectedOutgoing = this.request.method === "HEAD" || status === 304 ? undefined : contentLength(headers);
       if (isSse(headers) && !this.engine.admitSse(this)) return;
     }
-    this.engine.enqueue(this, frame);
+    this.engine[ENQUEUE_PREPARED](this, frame.type, encoded);
   }
   write(bytes: Uint8Array): Promise<void> {
     if (!this.live || this.stopped && this.engine.options.role === "client") return Promise.reject(new MuxStreamError("cancelled"));
@@ -329,7 +386,7 @@ export class HttpStream extends MuxStream {
     }
   }
   private failBody(error: MuxStreamError): void {
-    this.chunks.length = 0;
+    this.chunks.clear();
     this.inboundBytes = 0;
     if (!this.bodyClosed) this.controller?.error(error);
     this.bodyClosed = true;
@@ -362,7 +419,7 @@ export class WsStream extends MuxStream {
   onClose: ((event: WsClose) => void) | undefined;
   onPeerClose: ((event: Omit<WsClose, "clean">) => void) | undefined;
   private handler: ((message: string | Uint8Array) => void | Promise<void>) | undefined;
-  private readonly messages: { data: string | Uint8Array; bytes: number; held: number }[] = [];
+  private readonly messages = new FifoQueue<{ data: string | Uint8Array; bytes: number; held: number }>();
   private delivering = false;
   private assembling: { data: Uint8Array; offset: number; text: boolean; held: number } | undefined;
   private closing: Payload<typeof FrameType.WS_CLOSE> | undefined;
@@ -396,7 +453,7 @@ export class WsStream extends MuxStream {
   send(message: string | Uint8Array): number {
     if (!this.live || this.closing || this.rejection) throw new MuxStreamError("cancelled");
     if (message.length > this.engine.sendMessageBytes) { this.close(1009, "message too large", true); return 0; }
-    const data = typeof message === "string" ? new TextEncoder().encode(message) : message;
+    const data = typeof message === "string" ? UTF8_ENCODER.encode(message) : message;
     if (data.length > this.engine.sendMessageBytes) {
       this.close(1009, "message too large", true);
       return 0;
@@ -443,7 +500,7 @@ export class WsStream extends MuxStream {
     this.assembling = undefined;
     let data: string | Uint8Array = message.data;
     if (message.text) {
-      try { data = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data); }
+      try { data = UTF8_DECODER_FATAL.decode(data); }
       catch (error) {
         if (!(error instanceof TypeError)) throw error;
         this.close(1007, "invalid UTF-8", true);
@@ -480,7 +537,8 @@ export class WsStream extends MuxStream {
   close(code: number | null = 1000, reason = "", abort = false): void {
     if (!this.live || this.closing && !abort) return;
     const payload = { code, reason, abort };
-    encodeFrame({ type: FrameType.WS_CLOSE, flags: 0, stream_id: this.id ?? 1, payload });
+    const closeFrame: MuxFrame = { type: FrameType.WS_CLOSE, flags: 0, stream_id: this.id ?? 1, payload };
+    const encoded = encodeFrame(closeFrame);
     this.closing = payload;
     this.closeTimer?.();
     if (abort) {
@@ -490,9 +548,9 @@ export class WsStream extends MuxStream {
       this.notify(payload, false);
       this.engine.dispose(this, new MuxStreamError("cancelled"));
       if (this.id === undefined) { this.reset(); return; }
-      this.engine.enqueueControl({ type: FrameType.WS_CLOSE, flags: 0, stream_id: this.id, payload }, this, () => this.closeSent());
+      this.engine[ENQUEUE_CONTROL_PREPARED](closeFrame.type, encoded, this, () => this.closeSent());
     } else {
-      this.engine.enqueue(this, { type: FrameType.WS_CLOSE, flags: 0, stream_id: this.id ?? 1, payload }, () => this.closeSent());
+      this.engine[ENQUEUE_PREPARED](this, closeFrame.type, encoded, () => this.closeSent());
       this.closeTimer = this.engine.timer(() => this.close(code, reason, true), 5000);
     }
   }
@@ -540,7 +598,7 @@ export class WsStream extends MuxStream {
   }
   private discardIncoming(): void {
     this.assembling = undefined;
-    this.messages.length = 0;
+    this.messages.clear();
     this.inboundBytes = 0;
     this.pendingInbound = 0;
   }
@@ -562,8 +620,10 @@ export class MuxEngine {
   private lastOpenId = 0;
   private goaway = false;
   private readonly streams = new Set<MuxStream>();
+  private readonly streamsById = new Map<number, MuxStream>();
+  private readonly ordinaryScratch: MuxStream[] = [];
   private readonly urgent: Entry[] = [];
-  private readonly ledger: Flight[] = [];
+  private readonly ledger = new FifoQueue<Flight>();
   private readonly timers = new Map<CancelTimer, { pause: () => void; resume: () => void }>();
   private readonly openBucket: Bucket;
   private readonly frameBucket: Bucket;
@@ -670,21 +730,24 @@ export class MuxEngine {
     this.enqueueControl(frame);
   }
   openHttp(request: Omit<HttpRequest, "device_id">): HttpStream {
-    const metadata = { ...request, device_id: this.openDevice() };
+    const headers: HeaderList = request.headers.map(([name, value]) => [name, value]);
+    const metadata: HttpRequest = { ...request, headers, device_id: this.openDevice() };
     const frame: MuxFrame = { type: FrameType.HTTP_OPEN, flags: 0, stream_id: 1, payload: metadata };
     const bytes = encodeFrame(frame);
     const stream = new HttpStream(this, metadata);
     if (!this.admit(stream, bytes.length)) throw new MuxStreamError("refused");
-    this.enqueue(stream, frame);
+    this[ENQUEUE_PREPARED](stream, frame.type, bytes);
     return stream;
   }
   openWs(request: Omit<WsRequest, "device_id">): WsStream {
-    const metadata = { ...request, device_id: this.openDevice() };
+    const headers: HeaderList = request.headers.map(([name, value]) => [name, value]);
+    const protocols = [...request.protocols];
+    const metadata: WsRequest = { ...request, headers, protocols, device_id: this.openDevice() };
     const frame: MuxFrame = { type: FrameType.WS_OPEN, flags: 0, stream_id: 1, payload: metadata };
     const bytes = encodeFrame(frame);
     const stream = new WsStream(this, metadata);
     if (!this.admit(stream, bytes.length)) throw new MuxStreamError("refused");
-    this.enqueue(stream, frame);
+    this[ENQUEUE_PREPARED](stream, frame.type, bytes);
     return stream;
   }
   private openDevice(): string {
@@ -720,10 +783,18 @@ export class MuxEngine {
     const sse = stream instanceof HttpStream && stream.request.method === "GET" && stream.request.target.split("?")[0] === "/api/machines/events";
     const reservation = ws ? LIMITS_V1.ws_window_bytes : LIMITS_V1.http_window_bytes;
     if (this.streams.size >= this.limits.max_streams
-      || ws && [...this.streams].filter((s) => s instanceof WsStream).length >= this.limits.max_ws_streams
-      || sse && [...this.streams].filter((s) => s instanceof HttpStream && s.sse).length >= this.limits.max_sse_streams
-      || this.metadata + metadata > QUEUE.metadata || this.reserved + reservation > MUX_RECEIVE_RESERVATION_BYTES) return false;
+      || this.metadata + metadata > QUEUE.metadata
+      || this.reserved + reservation > MUX_RECEIVE_RESERVATION_BYTES) return false;
+    if (ws || sse) {
+      let wsCount = 0;
+      let sseCount = 0;
+      for (const s of this.streams) {
+        if (ws && s instanceof WsStream && ++wsCount >= this.limits.max_ws_streams) return false;
+        if (sse && s instanceof HttpStream && s.sse && ++sseCount >= this.limits.max_sse_streams) return false;
+      }
+    }
     this.streams.add(stream);
+    if (stream.id !== undefined) this.streamsById.set(stream.id, stream);
     stream.reservation = reservation;
     this.reserved += reservation;
     this.retainMetadata(stream, metadata);
@@ -742,7 +813,9 @@ export class MuxEngine {
   }
   admitSse(stream: HttpStream): boolean {
     if (stream.sse) return true;
-    if ([...this.streams].filter((s) => s instanceof HttpStream && s.sse).length >= this.limits.max_sse_streams) {
+    let sseCount = 0;
+    for (const s of this.streams) if (s instanceof HttpStream && s.sse) sseCount += 1;
+    if (sseCount >= this.limits.max_sse_streams) {
       this.reset(stream, "refused");
       return false;
     }
@@ -763,12 +836,38 @@ export class MuxEngine {
   canQueue(stream: MuxStream, bytes: number): boolean {
     return this.queued + bytes <= QUEUE.outgoing && (stream.terminal || this.nonterminalQueued + bytes <= QUEUE.nonterminal);
   }
+  private buildEntry(bytes: Uint8Array, type: MuxFrame["type"], payloadBytes: number, traffic: Traffic, owner?: MuxStream, committed?: () => void, failed?: Entry["failed"]): Entry {
+    const wire = this.options.outboundWireByteLength(bytes) + this.options.routingOverhead;
+    check(Number.isSafeInteger(wire) && wire >= bytes.length && wire <= this.options.maxWireMessageBytes, "Invalid wire cost", "unsupported_transport");
+    return { bytes, type, owner, traffic, payloadBytes, wire, committed, failed };
+  }
   private entry(frame: MuxFrame, traffic: Traffic, owner?: MuxStream, committed?: () => void, failed?: Entry["failed"]): Entry {
     const bytes = encodeFrame(frame);
     const payloadBytes = frame.type === FrameType.HTTP_DATA ? frame.payload.length : frame.type === FrameType.WS_DATA ? frame.payload.data.length : 0;
-    const wire = this.options.outboundWireByteLength(bytes) + this.options.routingOverhead;
-    check(Number.isSafeInteger(wire) && wire >= bytes.length && wire <= this.options.maxWireMessageBytes, "Invalid wire cost", "unsupported_transport");
-    return { bytes, type: frame.type, owner, traffic, payloadBytes, wire, committed, failed };
+    return this.buildEntry(bytes, frame.type, payloadBytes, traffic, owner, committed, failed);
+  }
+  [ENQUEUE_PREPARED](
+    stream: MuxStream,
+    type: typeof FrameType.HTTP_OPEN | typeof FrameType.WS_OPEN | typeof FrameType.HTTP_HEADERS | typeof FrameType.WS_CLOSE,
+    bytes: Uint8Array,
+    committed?: () => void,
+  ): void {
+    if (!stream.live) return;
+    const entry = this.buildEntry(bytes, type, 0, type === FrameType.WS_CLOSE ? "control" : stream.traffic, stream, committed);
+    if (!this.canQueue(stream, 0) || !this.retainMetadata(stream, entry.bytes.length)) {
+      this.reset(stream, "resource_exhausted");
+      return;
+    }
+    stream.queue.push(entry);
+    this.kick();
+  }
+  [ENQUEUE_CONTROL_PREPARED](type: typeof FrameType.WS_CLOSE, bytes: Uint8Array, stream?: MuxStream, committed?: () => void): void {
+    if (!this.active) return;
+    const entry = this.buildEntry(bytes, type, 0, "control", stream, committed);
+    if (this.controlQueued + entry.bytes.length > QUEUE.control) { this.fail("resource_exhausted", "Control queue exhausted"); return; }
+    this.urgent.push(entry);
+    this.controlQueued += entry.bytes.length;
+    this.kick();
   }
   enqueue(stream: MuxStream, frame: MuxFrame, committed?: () => void, failed?: Entry["failed"]): void {
     if (!stream.live) { failed?.(new MuxStreamError("cancelled")); return; }
@@ -824,29 +923,50 @@ export class MuxEngine {
   }
   private ordinary(): Entry | undefined {
     const preferred = this.cycle === 4 ? "bulk" : "interactive";
-    for (const traffic of [preferred, preferred === "bulk" ? "interactive" : "bulk"] as const) {
-      const streams = [...this.streams].filter((stream) => stream.traffic === traffic && stream.live);
-      for (let i = 0; i < streams.length; i++) {
-        const index = (this.cursor[traffic] + i) % streams.length;
-        const stream = streams[index];
-        const entry = stream?.queue[0];
-        if (stream && entry && entry.traffic !== "control" && this.eligible(stream, entry)) {
-          this.cursor[traffic] = (index + 1) % streams.length;
-          this.cycle = (this.cycle + 1) % 5;
-          stream.queue.shift();
-          this.releaseEntry(entry);
-          return entry;
+    const scratch = this.ordinaryScratch;
+    try {
+      for (let pass = 0; pass < 2; pass += 1) {
+        const traffic = pass === 0 ? preferred : (preferred === "bulk" ? "interactive" : "bulk");
+        scratch.length = 0;
+        for (const stream of this.streams) {
+          if (stream.traffic === traffic && stream.live) scratch.push(stream);
+        }
+        const count = scratch.length;
+        for (let i = 0; i < count; i += 1) {
+          const index = (this.cursor[traffic] + i) % count;
+          const stream = scratch[index]!;
+          const entry = stream.queue.peek();
+          if (entry && entry.traffic !== "control" && this.eligible(stream, entry)) {
+            this.cursor[traffic] = (index + 1) % count;
+            this.cycle = (this.cycle + 1) % 5;
+            stream.queue.shift();
+            this.releaseEntry(entry);
+            return entry;
+          }
         }
       }
+      return undefined;
+    } finally {
+      scratch.length = 0;
     }
-    return undefined;
+  }
+  private hasEligibleOrdinary(): boolean {
+    for (const s of this.streams) {
+      const head = s.queue.peek();
+      if (head && head.traffic !== "control" && this.eligible(s, head)) return true;
+    }
+    return false;
   }
   private select(): Entry | undefined {
     const urgentIndex = this.urgent.findIndex((entry) => this.fits(entry));
-    const urgent = this.urgent[urgentIndex];
-    const closing = [...this.streams].find((s) => s.queue[0]?.traffic === "control" && this.fits(s.queue[0]));
+    const urgent = urgentIndex >= 0 ? this.urgent[urgentIndex] : undefined;
+    let closing: MuxStream | undefined;
+    for (const s of this.streams) {
+      const head = s.queue.peek();
+      if (head && head.traffic === "control" && this.fits(head)) { closing = s; break; }
+    }
     const receipt = this.receivedFrames > this.receiptSent;
-    if (this.urgentBurst < 8 || ![...this.streams].some((s) => s.queue[0] && s.queue[0].traffic !== "control" && this.eligible(s, s.queue[0]))) {
+    if (this.urgentBurst < 8 || !this.hasEligibleOrdinary()) {
       if (receipt) {
         this.receiptSent = this.receivedFrames;
         this.urgentBurst++;
@@ -888,9 +1008,11 @@ export class MuxEngine {
         if (!entry) return;
         const stream = entry.owner;
         if (stream && (entry.type === FrameType.HTTP_OPEN || entry.type === FrameType.WS_OPEN)) {
-          stream.id = this.lastOpenId === 0 ? 1 : this.lastOpenId + 2;
-          this.lastOpenId = stream.id;
-          if (stream.id === 0x7fffffff) this.goAway("id_exhausted", 5000);
+          const id = this.lastOpenId === 0 ? 1 : this.lastOpenId + 2;
+          stream[ASSIGN_STREAM_ID](id);
+          this.lastOpenId = id;
+          this.streamsById.set(id, stream);
+          if (id === 0x7fffffff) this.goAway("id_exhausted", 5000);
         }
         if (stream?.id !== undefined) {
           const id = stream.id;
@@ -932,7 +1054,7 @@ export class MuxEngine {
     this.releaseMetadata(stream, entry.bytes.length - entry.payloadBytes);
   }
   dropQueue(stream: MuxStream, error: MuxStreamError, dropControl = true): void {
-    for (const entry of stream.queue.splice(0)) {
+    for (const entry of stream.queue.drain()) {
       this.releaseEntry(entry);
       entry.failed?.(error);
     }
@@ -948,8 +1070,7 @@ export class MuxEngine {
     }
   }
   dropAcceptance(stream: HttpStream): void {
-    const index = stream.queue.findIndex((entry) => entry.type === FrameType.HTTP_ACCEPT);
-    const entry = index < 0 ? undefined : stream.queue.splice(index, 1)[0];
+    const entry = stream.queue.removeFirst((item) => item.type === FrameType.HTTP_ACCEPT);
     if (entry) this.releaseEntry(entry);
     for (let i = this.urgent.length - 1; i >= 0; i--) {
       const credit = this.urgent[i];
@@ -992,7 +1113,7 @@ export class MuxEngine {
     envelope.fill(0, 8);
     const frame = decodeFrame(envelope);
     check(frame.stream_id <= this.lastOpenId, "Frame for future stream");
-    const stream = [...this.streams].find((candidate) => candidate.id === frame.stream_id);
+    const stream = this.streamsById.get(frame.stream_id);
     if (stream?.live) {
       if (stream instanceof WsStream && stream.accepted) stream.close(1009, "message too large", true);
       else this.reset(stream, "stream_protocol_error");
@@ -1034,7 +1155,7 @@ export class MuxEngine {
         this.lastOpenId = frame.stream_id;
         check(this.openBucket.take(this.options.clock.now()), "OPEN rate exceeded", "resource_exhausted");
         const stream = frame.type === FrameType.HTTP_OPEN ? new HttpStream(this, frame.payload) : new WsStream(this, frame.payload);
-        stream.id = frame.stream_id;
+        stream[ASSIGN_STREAM_ID](frame.stream_id);
         if (this.goaway || !this.admit(stream, size)) {
           this.enqueueControl({ type: FrameType.RESET, flags: 0, stream_id: frame.stream_id, payload: { code: "refused", message: "" } });
           return;
@@ -1051,7 +1172,7 @@ export class MuxEngine {
       default: break;
     }
     check(frame.stream_id <= this.lastOpenId, "Frame for future stream");
-    const stream = [...this.streams].find((candidate) => candidate.id === frame.stream_id);
+    const stream = this.streamsById.get(frame.stream_id);
     if (!stream || stream.cancelled) return;
     this.touch(stream);
     if (frame.type === FrameType.RESET) { this.reset(stream, frame.payload.code, false); return; }
@@ -1147,7 +1268,7 @@ export class MuxEngine {
   rejectWs(stream: WsStream): HttpStream {
     this.dropQueue(stream, new MuxStreamError("refused"));
     const http = new HttpStream(this, { device_id: stream.request.device_id, method: "GET", target: stream.request.target, headers: stream.request.headers, body: "none" });
-    http.id = stream.id;
+    http[ASSIGN_STREAM_ID](stream.id);
     http.metadataBytes = stream.metadataBytes;
     stream.metadataBytes = 0;
     http.reservation = LIMITS_V1.http_window_bytes;
@@ -1155,6 +1276,7 @@ export class MuxEngine {
     stream.reservation = 0;
     this.streams.delete(stream);
     this.streams.add(http);
+    if (http.id !== undefined) this.streamsById.set(http.id, http);
     stream.rejection = http;
     http.onDispose = stream.onDispose;
     stream.cancelled = true;
@@ -1174,15 +1296,16 @@ export class MuxEngine {
     check(through <= this.submitted, "Receipt exceeds submitted frames");
     if (through <= this.acknowledged) return;
     this.acknowledged = through;
-    while (this.ledger[0] && this.ledger[0].through <= through) {
-      const flight = this.ledger.shift();
-      if (!flight) break;
-      if (flight.traffic === "control") this.controlFlight -= flight.wire;
+    while (true) {
+      const head = this.ledger.peek();
+      if (!head || head.through > through) break;
+      this.ledger.shift();
+      if (head.traffic === "control") this.controlFlight -= head.wire;
       else {
-        this.ordinaryFlight -= flight.wire;
-        if (flight.traffic === "bulk") this.bulkFlight -= flight.wire;
+        this.ordinaryFlight -= head.wire;
+        if (head.traffic === "bulk") this.bulkFlight -= head.wire;
       }
-      if (flight.owner) flight.owner.flightBytes -= flight.payloadBytes;
+      if (head.owner) head.owner.flightBytes -= head.payloadBytes;
     }
     this.kick();
   }
@@ -1217,10 +1340,12 @@ export class MuxEngine {
   }
   retire(stream: MuxStream): void {
     if (stream.retired || !this.streams.has(stream) || !stream.endedIn || !stream.endedOut || stream.queue.length || stream.inboundBytes || stream.pendingInbound) return;
+    const id = stream.id;
     this.dispose(stream);
     if (stream.cleanupPending) return;
     stream.retired = true;
     this.streams.delete(stream);
+    if (id !== undefined && this.streamsById.get(id) === stream) this.streamsById.delete(id);
     this.metadata -= stream.metadataBytes;
     stream.metadataBytes = 0;
     this.reserved -= stream.reservation;
@@ -1293,7 +1418,8 @@ export class MuxEngine {
     this.urgent.length = 0;
     this.controlQueued = 0;
     for (const flight of this.ledger) if (flight.owner) flight.owner.flightBytes -= flight.payloadBytes;
-    this.ledger.length = 0;
+    this.ledger.clear();
+    this.streamsById.clear();
     this.ordinaryFlight = this.bulkFlight = this.controlFlight = 0;
     this.options.close(4000);
     this.options.onClose?.(error);

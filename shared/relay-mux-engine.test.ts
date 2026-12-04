@@ -1606,3 +1606,120 @@ describe("S2-25 a held refusal reaches the app with its hold state (S25)", () =>
     expect(received?.hold).toEqual({ reason: "join_hold", until: "2026-11-20T05:00:10.000Z" });
   });
 });
+
+describe("mux hot-path safety invariants", () => {
+  it("keeps stream.id read-only and removes retired streams from the id index after onDispose", async () => {
+    let disposed = false;
+    const mux = pair({
+      onHttp: (remote) => {
+        remote.headers(200, []);
+        remote.end();
+      },
+    });
+    const local = mux.client.openHttp({ method: "GET", target: "/api/ping", body: "none", headers: [] });
+    local.onDispose = () => {
+      disposed = true;
+      expect(() => { (local as unknown as { id: number | undefined }).id = undefined; }).toThrow();
+    };
+    await mux.flush();
+    await new Response(local.body).arrayBuffer();
+    await mux.flush();
+    expect(disposed).toBe(true);
+    expect(mux.client.stats.streams).toBe(0);
+    const index = (mux.client as unknown as { streamsById: Map<number, unknown> }).streamsById;
+    expect(index.size).toBe(0);
+  });
+
+  it("snapshots request headers before admission so requestTimeoutMs mutation cannot desync wire OPEN", async () => {
+    const sent: Uint8Array[] = [];
+    const headers: [string, string][] = [["accept", "application/json"]];
+    const e = endpoint("client", {
+      send: async (bytes) => { sent.push(new Uint8Array(bytes)); },
+      requestTimeoutMs: () => {
+        headers.push(["x-request-id", "late-mutation"]);
+        return 0;
+      },
+    });
+    const stream = e.engine.openHttp({ method: "GET", target: "/api/snapshot", body: "none", headers });
+    expect(stream.queue.at(0)?.type).toBe(FrameType.HTTP_OPEN);
+    expect([...stream.queue].map((item) => item.type)).toEqual([FrameType.HTTP_OPEN]);
+    await e.engine.flush();
+    expect(sent).toHaveLength(1);
+    const decoded = decodeFrame(sent[0]!);
+    expect(decoded.type).toBe(FrameType.HTTP_OPEN);
+    if (decoded.type !== FrameType.HTTP_OPEN) throw new Error("expected HTTP_OPEN");
+    expect(stream.request.headers).toEqual([["accept", "application/json"]]);
+    expect(decoded.payload.headers).toEqual(stream.request.headers);
+  });
+
+  it("clears ordinaryScratch in finally when blocked-stream timer registration throws", async () => {
+    let throwOnBlockedTimer = false;
+    const baseClock = new Clock();
+    const clock: MuxClock = {
+      now: () => baseClock.now(),
+      setTimeout: (cb, ms) => {
+        if (throwOnBlockedTimer && ms === 30_000) throw new Error("timer failure");
+        return baseClock.setTimeout(cb, ms);
+      },
+    };
+    const e = endpoint("client", { clock });
+    const stream = e.engine.openHttp({ method: "POST", target: "/api/upload", body: "stream", headers: [] });
+    await e.engine.flush();
+    e.engine.receive(encodeFrame({ type: FrameType.HTTP_ACCEPT, flags: 0, stream_id: stream.id!, payload: null }));
+    stream.sendWindow = 4;
+    await stream.write(new Uint8Array([1, 2, 3, 4]));
+    await e.engine.flush();
+    throwOnBlockedTimer = true;
+    const second = stream.write(new Uint8Array([5, 6, 7, 8]));
+    await expect(second).rejects.toThrow();
+    await e.engine.flush();
+    expect(e.engine.stats.streams).toBe(0);
+    const scratch = (e.engine as unknown as { ordinaryScratch: unknown[] }).ordinaryScratch;
+    expect(scratch.length).toBe(0);
+  });
+
+  it("checks global max_streams before scanning streams and drains flight ledger in place on shutdown", async () => {
+    const e = endpoint("client", {
+      limits: { ...LIMITS_V1, max_streams: 2, max_ws_streams: 2, max_sse_streams: 2 },
+    });
+    const s1 = e.engine.openHttp({ method: "GET", target: "/a", body: "none", headers: [] });
+    const s2 = e.engine.openHttp({ method: "GET", target: "/b", body: "none", headers: [] });
+    const streams = (e.engine as unknown as { streams: Set<unknown> }).streams;
+    let iterated = 0;
+    const origIter = streams[Symbol.iterator].bind(streams);
+    streams[Symbol.iterator] = () => {
+      iterated += 1;
+      return origIter();
+    };
+    expect(() => e.engine.openWs({ target: "/ws/test", headers: [], protocols: [] })).toThrow(MuxStreamError);
+    expect(iterated).toBe(0);
+    streams[Symbol.iterator] = origIter;
+
+    await e.engine.flush();
+    expect(e.engine.stats.ordinaryFlightBytes).toBeGreaterThan(0);
+    e.engine.carrierLost();
+    expect(e.engine.stats.ordinaryFlightBytes).toBe(0);
+    expect(s1.getBufferedAmount()).toBe(0);
+    expect(s2.getBufferedAmount()).toBe(0);
+  });
+
+  it("keeps queued frames intact when a pluggable outboundWireByteLength callback detaches its ArrayBuffer", async () => {
+    const sent: Uint8Array[] = [];
+    const e = endpoint("client", {
+      outboundWireByteLength: (bytes) => {
+        const copy = new Uint8Array(bytes).buffer;
+        const len = copy.byteLength;
+        structuredClone(copy, { transfer: [copy] });
+        return len + 24;
+      },
+      send: async (bytes) => {
+        expect(bytes.byteLength).toBeGreaterThan(0);
+        sent.push(new Uint8Array(bytes));
+      },
+    });
+    e.engine.openHttp({ method: "GET", target: "/api/transfer-check", body: "none", headers: [] });
+    await e.engine.flush();
+    expect(sent).toHaveLength(1);
+    expect(decodeFrame(sent[0]!).type).toBe(FrameType.HTTP_OPEN);
+  });
+});
