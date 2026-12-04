@@ -218,7 +218,7 @@ describe("Browser lane script lists", () => {
     expect(serial).toContain("scripts/ui-regression.ts");
     expect(serial).toContain("scripts/ui-contexts-regression.ts");
     expect(serial).toContain("scripts/ui-contexts-layout-regression.ts");
-    expect(serial).toContain("scripts/sidebar-spacing-demo-regression.ts");
+    expect(serial).toContain("scripts/sidebar-peek-demo-regression.ts");
     expect(new Set(serial).size).toBe(serial.length);
   });
 

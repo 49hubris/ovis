@@ -194,15 +194,7 @@ describe("browser lane", () => {
 });
 
 const MANUAL_BROWSER_SCRIPTS = [
-  "scripts/pc-add-guidance-regression.ts", // requires UI_EVIDENCE_DIR; run for the localized PC-add captures
-  "scripts/android-ime-regression.ts", // an Android emulator over ADB (docs/terminal-input.md)
-  "scripts/chat-browser-qa.ts",
-  "scripts/font-swap-demo-regression.ts",
   "scripts/keyboard-viewport-demo-regression.ts",
-  "scripts/machines-browser-qa.ts",
-  "scripts/output-browser-qa.ts",
-  "scripts/skill-activity-browser-qa.ts",
-  "scripts/update-browser-qa.ts", // a private Git remote and install (docs/app-updates.md)
   "scripts/windows-terminal-browser-qa.ts", // native Windows: .github/workflows/windows-terminal-qa.yml
 ];
 

@@ -659,7 +659,7 @@ describe("the scripts a change to the server alone leaves out", () => {
     cwd: join(import.meta.dir, ".."),
     encoding: "utf8",
     timeout: 30_000,
-    env: { ...process.env, BROWSER_SCRIPTS: "scripts/sidebar-filter-demo-regression.ts,scripts/sidebar-spacing-demo-regression.ts", BROWSER_SHARD: "2/2", BROWSER_LIVE_ONLY: "", ...env },
+    env: { ...process.env, BROWSER_SCRIPTS: "scripts/sidebar-peek-demo-regression.ts,scripts/interface-font-demo-regression.ts", BROWSER_SHARD: "2/2", BROWSER_LIVE_ONLY: "", ...env },
   });
 
   it("let a part they leave empty pass without starting a browser, and a part empty before them fail", () => {
@@ -668,10 +668,10 @@ describe("the scripts a change to the server alone leaves out", () => {
     expect(empty.stdout).toContain("no script left for this part (shard 2/2)");
     expect(empty.stdout).not.toContain("Building hosted shell");
     expect(empty.stdout).not.toContain("Building demo app");
-    const unexplained = lane({ BROWSER_SCRIPTS: "scripts/sidebar-filter-demo-regression.ts" });
+    const unexplained = lane({ BROWSER_SCRIPTS: "scripts/sidebar-peek-demo-regression.ts" });
     expect(unexplained.status).toBe(1);
     expect(unexplained.stderr).toContain("No browser scripts selected for shard 2/2");
-    const emptyAnyway = lane({ BROWSER_LIVE_ONLY: "true", BROWSER_SHARD: "3/3", BROWSER_SCRIPTS: "scripts/sidebar-filter-demo-regression.ts,scripts/ui-regression.ts" });
+    const emptyAnyway = lane({ BROWSER_LIVE_ONLY: "true", BROWSER_SHARD: "3/3", BROWSER_SCRIPTS: "scripts/sidebar-peek-demo-regression.ts,scripts/ui-regression.ts" });
     expect(emptyAnyway.status).toBe(1);
     expect(emptyAnyway.stderr).toContain("No browser scripts selected for shard 3/3");
   });
