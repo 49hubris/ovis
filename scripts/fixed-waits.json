@@ -14,7 +14,6 @@
   "server/core/pending.ts": 2,
   "server/herdr-core/core.fake.live.test.ts": 1,
   "server/opencode-skill-attach.ts": 1,
-  "server/output.contract.test.ts": 5,
   "server/pi-delivery.ts": 1,
   "server/pty/host.test.ts": 1,
   "server/pty/session.test.ts": 1,

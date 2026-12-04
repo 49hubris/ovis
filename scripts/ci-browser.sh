@@ -81,3 +81,4 @@ run_script scripts/sidebar-peek-demo-regression.ts
 run_script scripts/prompt-dock-demo-regression.ts
 run_script scripts/artifacts-browser-regression.ts
 run_script scripts/machine-dialog-regression.ts
+run_script scripts/relay-client-skew-regression.ts

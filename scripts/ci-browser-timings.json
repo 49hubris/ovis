@@ -7,6 +7,7 @@
   "scripts/ui-access-regression.ts": 66,
   "scripts/composer-draft-demo-regression.ts": 53,
   "scripts/ui-terminal-regression.ts": 44,
+  "scripts/relay-client-skew-regression.ts": 43,
   "scripts/diff-find-demo-regression.ts": 39,
   "scripts/key-bar-customization-demo-regression.ts": 38,
   "scripts/pending-pane-switch-regression.ts": 33,

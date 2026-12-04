@@ -1,0 +1,27 @@
+# Native apps
+
+Overview of the Android, iOS, macOS, Windows, and desktop wrappers under `app/`. Full historical design notes are preserved in Git history (`git log docs/native-app.md`).
+
+## The app carries its client
+
+The phone and desktop store apps bundle their own copy of the web client. Servers remain backward-compatible down to `MIN_SUPPORTED_CLIENT_VERSION` (`server/relay/client-floor.ts`).
+
+## The bundled shell (Android)
+
+The Android Capacitor wrapper (`app/android/`) bundles the hosted shell assets and bridges native auth, direct-LAN checks, and push registration.
+
+## The shell inside the app (iOS)
+
+The iOS Capacitor wrapper (`app/ios/`) embeds the hosted shell assets inside the app bundle and handles native auth, direct connections, and APNs push delivery.
+
+## The app (app)
+
+Platform wrappers, store metadata, and packaging scripts live in `app/` (`app/android`, `app/ios`, `app/electron`, `app/mac`, `app/windows`, `app/store`).
+
+## Direct on the same network
+
+Native wrappers probe direct LAN / Tailscale reachability before falling back to the end-to-end encrypted relay (`docs/relay.md`).
+
+## Notifications
+
+Native push notifications route through `push-relay/` and `server/push.ts`, delivering encrypted payloads without exposing terminal or chat content to the relay.

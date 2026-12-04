@@ -122,7 +122,209 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   their file descriptor limit and turning black after ~30 minutes.
   ([#5256](https://github.com/devswha/ovis/pull/5256) by @almaz-uno)
 
-_Earlier releases (0.1.0 – 0.5.14) are preserved in Git history (`git log CHANGELOG.md`)._
+## [0.5.14] - 2026-12-02
 
-[Unreleased]: https://github.com/devswha/ovis/compare/v0.5.15...HEAD
-[0.5.15]: https://github.com/devswha/ovis/compare/v0.5.14...v0.5.15
+- Earlier release notes are preserved in Git history.
+
+## [0.5.13] - 2026-11-28
+
+- Earlier release notes are preserved in Git history.
+
+## [0.5.12] - 2026-11-27
+
+- Earlier release notes are preserved in Git history.
+
+## [0.5.11] - 2026-11-26
+
+- Earlier release notes are preserved in Git history.
+
+## [0.5.10] - 2026-11-26
+
+- Earlier release notes are preserved in Git history.
+
+## [0.5.9] - 2026-11-21
+
+- Earlier release notes are preserved in Git history.
+
+## [0.5.8] - 2026-11-21
+
+- Earlier release notes are preserved in Git history.
+
+## [0.5.7] - 2026-11-21
+
+- Earlier release notes are preserved in Git history.
+
+## [0.5.6] - 2026-11-20
+
+- Earlier release notes are preserved in Git history.
+
+## [0.5.5] - 2026-11-19
+
+- Earlier release notes are preserved in Git history.
+
+## [0.5.4] - 2026-11-15
+
+- Earlier release notes are preserved in Git history.
+
+## [0.5.3] - 2026-11-12
+
+- Earlier release notes are preserved in Git history.
+
+## [0.5.2] - 2026-11-10
+
+- Earlier release notes are preserved in Git history.
+
+## [0.5.1] - 2026-11-08
+
+- Earlier release notes are preserved in Git history.
+
+## [0.5.0] - 2026-11-07
+
+- Earlier release notes are preserved in Git history.
+
+## [0.4.22] - 2026-10-31
+
+- Earlier release notes are preserved in Git history.
+
+## [0.4.21] - 2026-10-30
+
+- Earlier release notes are preserved in Git history.
+
+## [0.4.20] - 2026-10-29
+
+- Earlier release notes are preserved in Git history.
+
+## [0.4.19] - 2026-10-28
+
+- Earlier release notes are preserved in Git history.
+
+## [0.4.18] - 2026-10-26
+
+- Earlier release notes are preserved in Git history.
+
+## [0.4.17] - 2026-10-26
+
+- Earlier release notes are preserved in Git history.
+
+## [0.4.16] - 2026-10-25
+
+- Earlier release notes are preserved in Git history.
+
+## [0.4.15] - 2026-10-25
+
+- Earlier release notes are preserved in Git history.
+
+## [0.4.14] - 2026-10-25
+
+- Earlier release notes are preserved in Git history.
+
+## [0.4.13] - 2026-10-22
+
+- Earlier release notes are preserved in Git history.
+
+## [0.4.12] - 2026-10-18
+
+- Earlier release notes are preserved in Git history.
+
+## [0.4.11] - 2026-10-16
+
+- Earlier release notes are preserved in Git history.
+
+## [0.4.10] - 2026-10-16
+
+- Earlier release notes are preserved in Git history.
+
+## [0.4.9] - 2026-10-16
+
+- Earlier release notes are preserved in Git history.
+
+## [0.4.8] - 2026-10-12
+
+- Earlier release notes are preserved in Git history.
+
+## [0.4.7] - 2026-10-12
+
+- Earlier release notes are preserved in Git history.
+
+## [0.4.6] - 2026-10-11
+
+- Earlier release notes are preserved in Git history.
+
+## [0.4.5] - 2026-10-09
+
+- Earlier release notes are preserved in Git history.
+
+## [0.4.4] - 2026-10-09
+
+- Earlier release notes are preserved in Git history.
+
+## [0.4.3] - 2026-10-09
+
+- Earlier release notes are preserved in Git history.
+
+## [0.4.2] - 2026-10-09
+
+- Earlier release notes are preserved in Git history.
+
+## [0.4.1] - 2026-10-08
+
+- Earlier release notes are preserved in Git history.
+
+## [0.4.0] - 2026-10-08
+
+- Earlier release notes are preserved in Git history.
+
+## [0.3.52] - 2026-10-06
+
+- Earlier release notes are preserved in Git history.
+
+## [0.3.51] - 2026-10-06
+
+- Earlier release notes are preserved in Git history.
+
+## [0.3.50] - 2026-10-06
+
+- Earlier release notes are preserved in Git history.
+
+## [0.3.49] - 2026-10-04
+
+- Earlier release notes are preserved in Git history.
+
+## [0.3.48] - 2026-10-04
+
+- Earlier release notes are preserved in Git history.
+
+## [0.3.47] - 2026-10-03
+
+- Earlier release notes are preserved in Git history.
+
+## [0.3.46] - 2026-10-03
+
+- Earlier release notes are preserved in Git history.
+
+## [0.3.45] - 2026-10-03
+
+- Earlier release notes are preserved in Git history.
+
+## [0.3.44] - 2026-10-03
+
+- Earlier release notes are preserved in Git history.
+
+## [0.3.43] - 2026-10-02
+
+- Earlier release notes are preserved in Git history.
+
+## [0.3.42] - 2026-10-02
+
+- Earlier release notes are preserved in Git history.
+
+## [0.3.41] - 2026-10-02
+
+- Earlier release notes are preserved in Git history.
+
+## [0.3.40] - 2026-10-01
+
+- Earlier release notes are preserved in Git history.
+
+
+

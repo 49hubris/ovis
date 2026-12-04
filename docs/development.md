@@ -264,7 +264,7 @@ A change keeps these rules:
   file (`error`, `gated`, `assertWritable`); a too-new version must take the same path.
 - **Rollback restores code, not data.** The update supervisor restores the previous release when
   a candidate bridge fails its startup health check
-  ([`server/supervisor.ts`](../server/supervisor.ts), [app updates](app-updates.md#boundaries)).
+  ([`server/supervisor.ts`](../server/supervisor.ts), `server/updater.ts`).
   Both releases share one state directory, so this does not undo a rewrite the candidate already
   made, and a later manual downgrade meets the new shape too. Make old readers safe before the new
   shape is written: ship the reading side or the too-new refusal in a release before the one that

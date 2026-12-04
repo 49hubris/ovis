@@ -27,5 +27,6 @@
   "scripts/textarea-draft-regression.ts": 1,
   "scripts/update-notice-regression.ts": 1,
   "scripts/usage-regression.ts": 5,
-  "scripts/wake-lock-regression.ts": 1
+  "scripts/wake-lock-regression.ts": 1,
+  "scripts/windows-pane-fit-qa.ts": 2
 }

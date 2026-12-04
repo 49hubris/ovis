@@ -3,6 +3,5 @@
   "scripts/terminal-command-backspace-regression.ts": 1,
   "scripts/terminal-ctrl-enter-regression.ts": 1,
   "scripts/ui-regression.ts": 1,
-  "server/claude-command-history.test.ts": 4,
-  "server/files.test.ts": 1
+  "server/claude-command-history.test.ts": 4
 }

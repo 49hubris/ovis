@@ -17,6 +17,7 @@
   "exclude": [
     "scripts/*.tmp.ts",
     "scripts/alert-sound-regression.ts",
+    "scripts/ci-runner-route.test.ts",
     "scripts/composer-draft-demo-regression.ts",
     "scripts/composer-fit-harness.ts",
     "scripts/compressed-assets.test.ts",

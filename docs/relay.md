@@ -48,7 +48,7 @@ network in front of it (Cloudflare, for `relay.ovis.sh`), can record everything 
   only the PC can complete the handshake.
 - **Change, replay or slip in a message.** Every record is authenticated. A record the relay
   replays, reorders, truncates, duplicates or makes up closes the connection, and none of it reaches
-  the app on either end ([`shared/relay-e2ee.spike.test.ts`](../shared/relay-e2ee.spike.test.ts)
+  the app on either end ([`shared/relay-e2ee.ts`](../shared/relay-e2ee.ts)
   checks each case in both directions).
 - **Pose as the PC.** A phone keeps the PC's public key from when it paired and refuses a PC that
   answers with another one.
@@ -984,7 +984,7 @@ For reviewers and other clients: `FrameType` and the payload types in
   has to be valid UTF-8 (or the socket closes with 1007). The terminal's own flow control works as
   on a direct connection: a terminal whose reader stops acknowledging output is closed with 4008, on
   its own socket only, except a herdr-core pane's only viewer, which is held for up to 60 seconds
-  and gets the screen painted again when it reads on ([terminal flow control](terminal-flow-control.md)).
+  and gets the screen painted again when it reads on (`server/output-window.ts`).
   A herdr-core terminal's output goes out in frames of up to 40 KiB gathered over 8 ms, not one frame
   per chunk hc sends, so a burst is a few hundred sealed records and mux frames rather than thousands.
 
@@ -1131,7 +1131,7 @@ WebSocket close codes the app can see through the relay:
 | `1007` | a text message that isn't valid UTF-8 |
 | `1008` | the device was revoked ("Device access revoked") |
 | `1009` | a message over its limit (1 MiB, or 3 MiB from the PC with `large-ws-messages`) |
-| `4008` | a terminal's reader fell too far behind ([terminal flow control](terminal-flow-control.md)) |
+| `4008` | a terminal's reader fell too far behind (`server/output-window.ts`) |
 
 The relay closes the PC's own sockets with `4401` when its proof is missing, its key doesn't match
 the `server_id`, its answer is wrong or late, or its challenge goes unanswered for 10 seconds.
