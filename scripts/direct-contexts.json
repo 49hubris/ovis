@@ -1,5 +1,4 @@
 {
-  "scripts/app-web-connect.test.ts": 2,
   "scripts/chat-size-regression.ts": 1,
   "scripts/composer-fit-harness.ts": 1,
   "scripts/composer-reconnect-regression.ts": 1,
