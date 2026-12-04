@@ -124,379 +124,379 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 
 ## [0.5.14] - 2026-12-02
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.5.14
 
 ## [0.5.13] - 2026-11-28
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.5.13
 
 ## [0.5.12] - 2026-11-27
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.5.12
 
 ## [0.5.11] - 2026-11-26
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.5.11
 
 ## [0.5.10] - 2026-11-26
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.5.10
 
 ## [0.5.9] - 2026-11-21
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.5.9
 
 ## [0.5.8] - 2026-11-21
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.5.8
 
 ## [0.5.7] - 2026-11-21
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.5.7
 
 ## [0.5.6] - 2026-11-20
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.5.6
 
 ## [0.5.5] - 2026-11-19
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.5.5
 
 ## [0.5.4] - 2026-11-15
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.5.4
 
 ## [0.5.3] - 2026-11-12
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.5.3
 
 ## [0.5.2] - 2026-11-10
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.5.2
 
 ## [0.5.1] - 2026-11-08
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.5.1
 
 ## [0.5.0] - 2026-11-07
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.5.0
 
 ## [0.4.22] - 2026-10-31
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.4.22
 
 ## [0.4.21] - 2026-10-30
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.4.21
 
 ## [0.4.20] - 2026-10-29
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.4.20
 
 ## [0.4.19] - 2026-10-28
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.4.19
 
 ## [0.4.18] - 2026-10-26
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.4.18
 
 ## [0.4.17] - 2026-10-26
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.4.17
 
 ## [0.4.16] - 2026-10-25
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.4.16
 
 ## [0.4.15] - 2026-10-25
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.4.15
 
 ## [0.4.14] - 2026-10-25
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.4.14
 
 ## [0.4.13] - 2026-10-22
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.4.13
 
 ## [0.4.12] - 2026-10-18
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.4.12
 
 ## [0.4.11] - 2026-10-16
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.4.11
 
 ## [0.4.10] - 2026-10-16
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.4.10
 
 ## [0.4.9] - 2026-10-16
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.4.9
 
 ## [0.4.8] - 2026-10-12
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.4.8
 
 ## [0.4.7] - 2026-10-12
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.4.7
 
 ## [0.4.6] - 2026-10-11
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.4.6
 
 ## [0.4.5] - 2026-10-09
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.4.5
 
 ## [0.4.4] - 2026-10-09
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.4.4
 
 ## [0.4.3] - 2026-10-09
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.4.3
 
 ## [0.4.2] - 2026-10-09
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.4.2
 
 ## [0.4.1] - 2026-10-08
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.4.1
 
 ## [0.4.0] - 2026-10-08
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.4.0
 
 ## [0.3.52] - 2026-10-06
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.52
 
 ## [0.3.51] - 2026-10-06
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.51
 
 ## [0.3.50] - 2026-10-06
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.50
 
 ## [0.3.49] - 2026-10-04
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.49
 
 ## [0.3.48] - 2026-10-04
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.48
 
 ## [0.3.47] - 2026-10-03
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.47
 
 ## [0.3.46] - 2026-10-03
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.46
 
 ## [0.3.45] - 2026-10-03
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.45
 
 ## [0.3.44] - 2026-10-03
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.44
 
 ## [0.3.43] - 2026-10-02
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.43
 
 ## [0.3.42] - 2026-10-02
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.42
 
 ## [0.3.41] - 2026-10-02
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.41
 
 ## [0.3.40] - 2026-10-01
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.40
 
 ## [0.3.39] - 2026-10-01
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.39
 
 ## [0.3.38] - 2026-10-01
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.38
 
 ## [0.3.37] - 2026-10-01
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.37
 
 ## [0.3.36] - 2026-10-01
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.36
 
 ## [0.3.35] - 2026-09-30
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.35
 
 ## [0.3.34] - 2026-09-30
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.34
 
 ## [0.3.33] - 2026-09-29
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.33
 
 ## [0.3.32] - 2026-09-29
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.32
 
 ## [0.3.31] - 2026-09-29
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.31
 
 ## [0.3.30] - 2026-09-29
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.30
 
 ## [0.3.29] - 2026-09-28
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.29
 
 ## [0.3.28] - 2026-09-28
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.28
 
 ## [0.3.27] - 2026-09-27
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.27
 
 ## [0.3.26] - 2026-09-27
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.26
 
 ## [0.3.25] - 2026-09-27
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.25
 
 ## [0.3.24] - 2026-09-27
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.24
 
 ## [0.3.23] - 2026-09-27
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.23
 
 ## [0.3.22] - 2026-09-27
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.22
 
 ## [0.3.21] - 2026-09-27
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.21
 
 ## [0.3.20] - 2026-09-27
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.20
 
 ## [0.3.19] - 2026-09-27
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.19
 
 ## [0.3.18] - 2026-09-26
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.18
 
 ## [0.3.17] - 2026-09-26
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.17
 
 ## [0.3.16] - 2026-09-26
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.16
 
 ## [0.3.15] - 2026-09-26
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.15
 
 ## [0.3.14] - 2026-09-26
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.14
 
 ## [0.3.13] - 2026-09-26
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.13
 
 ## [0.3.12] - 2026-09-26
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.12
 
 ## [0.3.11] - 2026-09-26
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.11
 
 ## [0.3.10] - 2026-09-26
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.10
 
 ## [0.3.9] - 2026-09-26
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.9
 
 ## [0.3.8] - 2026-09-26
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.8
 
 ## [0.3.7] - 2026-09-25
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.7
 
 ## [0.3.6] - 2026-09-25
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.6
 
 ## [0.3.5] - 2026-09-25
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.5
 
 ## [0.3.4] - 2026-09-25
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.4
 
 ## [0.3.3] - 2026-09-25
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.3
 
 ## [0.3.2] - 2026-09-25
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.2
 
 ## [0.3.1] - 2026-09-25
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.1
 
 ## [0.3.0] - 2026-09-25
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.3.0
 
 ## [0.2.1] - 2026-09-23
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.2.1
 
 ## [0.2.0] - 2026-09-23
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.2.0
 
 ## [0.1.0] - 2026-09-22
 
-- Earlier release notes are preserved in Git history.
+- Full release notes: https://github.com/devswha/ovis/releases/tag/v0.1.0
 
 [Unreleased]: https://github.com/devswha/ovis/compare/v0.5.15...HEAD
 [0.5.15]: https://github.com/devswha/ovis/compare/v0.5.14...v0.5.15

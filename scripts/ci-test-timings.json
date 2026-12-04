@@ -15,6 +15,7 @@
   "server/reattach.contract.test.ts": 5,
   "scripts/ci-browser-reach.test.ts": 4,
   "scripts/ci-browser.test.ts": 4,
+  "server/account/step2-upgrade-crash.contract.test.ts": 4,
   "server/omp-images.test.ts": 4,
   "scripts/ci-server-reach.test.ts": 3,
   "server/account/step2-upgrade-v056.contract.test.ts": 3,
@@ -27,6 +28,7 @@
   "server/claude-command-history.test.ts": 2,
   "server/watch.contract.test.ts": 2,
   "src/conventions.test.ts": 2,
+  "push-relay/worker.test.ts": 1,
   "scripts/plugin-stop-identity.test.ts": 1,
   "scripts/release-guards.test.ts": 1,
   "server/agent-tools/child.contract.test.ts": 1,
@@ -41,6 +43,7 @@
   "server/relay/identity.test.ts": 1,
   "server/relay/session-port.contract.test.ts": 1,
   "server/windows-native.test.ts": 1,
+  "shared/relay-e2ee.spike.test.ts": 1,
   "src/lib/i18n.test.ts": 1,
   "integrations/cmd-session.test.ts": 0,
   "relay/pair-room.test.ts": 0,
@@ -102,5 +105,6 @@
   "src/lib/terminalInput/mouse.test.ts": 0,
   "src/lib/terminalInput/testDom.test.ts": 0,
   "src/lib/themes.contrast.test.ts": 0,
-  "src/lib/themes.parity.test.ts": 0
+  "src/lib/themes.parity.test.ts": 0,
+  "telemetry/worker.test.ts": 0
 }

@@ -24,7 +24,7 @@ Short-lived pairing offers bound to an account are redeemed through the PC's pai
 
 ## PC invites
 
-PC invites carry signed metadata scoped to the inviting PC and expire once redeemed or timed out (`shared/pc-invite.ts`).
+A PC invite line is a **single-use account enrollment secret** (`shared/pc-invite.ts`) that serializes the account and an invite private key with no inviting-PC scope. Anyone holding an unused line can redeem it within its 15-minute lifetime to list a new PC in that account, so treat it as a secret and pass it through a private file or stdin rather than shell arguments or chat (see [docs/relay.md](relay.md)).
 
 ## PC API
 

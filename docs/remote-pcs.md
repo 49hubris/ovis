@@ -484,23 +484,12 @@ The default manifest is `https://github.com/devswha/ovis/releases/download/remot
 - `bun run build:remote && bun scripts/remote-bundle-smoke.ts`: packaged startup, private daemon/socket, authenticated handshake.
 - `bun run test:ssh`: actual isolated sshd, fingerprint approval, encrypted-key askpass, app-key registration, first install, two independent herdr daemons with equal pane IDs, HTTP/WS routing, roles, ACK overload, reconnect/restart, cancellation, failed installation, explicit bridge update and host-key-change rejection. Tests write only to their own panes.
 - `SSH_TEST_PASSWORD=1 bun run test:ssh`: the same flow with an ephemeral system account and real password login; requires noninteractive sudo, as configured in CI.
-- `SSH_TEST_KEEP=1 bun run test:ssh`: keeps the fixture until SIGTERM and prints its JSON path. `bun scripts/machines-browser-qa.ts <fixture.json>` checks PC switching, late real upload responses, drafts/held input, destination labels, and desktop/mobile screenshots under `evidence/machines/`.
+- `SSH_TEST_KEEP=1 bun run test:ssh`: keeps the fixture until SIGTERM and prints its JSON path for manual inspection.
 - `bun scripts/ssh-password-docker.ts`: real password login to a disposable Debian PC with no Bun/Node/build tools, followed by bundled herdr startup and app-key reconnection; requires Docker and changes no host accounts.
 - `bun run test:ui`: existing composer/session/mobile browser regressions.
 
 macOS Codex discovery uses `lsof` for open rollout files instead of `/proc`; canonical-store validation and the unambiguous transcript matching rules are unchanged. Platform jobs must run on their corresponding runners before all-platform release readiness can be claimed. The Docker password test can run locally without sudo; macOS/arm64 binaries still require their corresponding runners.
 
-### Saved-machine SSH lifecycle fixture
+### Browser and machine dialog checks
 
-The saved-machine desktop/phone regression runs in the regular browser CI lane. To run it
-alone, use `bun run check run --build bun scripts/herdr-profiles-browser-qa.ts` with
-`CHROME_PATH` pointing to an installed Chromium. Set `EVIDENCE_DIR` to save roster and
-installation-approval screenshots for both viewports.
-
-Build `docker build -t herdr-profile-ssh-qa scripts/fixtures/herdr-ssh`, then run
-`HERDR_SSH_QA_BUNDLE=/path/to/verified/linux-bundle.tgz bun scripts/herdr-profiles-ssh-qa.ts`.
-The Docker host and bundle architecture must match. The fixture uses a temporary container,
-a loopback-only SSH port, disposable password/key credentials and temporary manager state.
-It exercises discovery without SSH, connection consent, installation approval, reuse of an existing default Herdr session,
-terminal attach/input/resize, manager and bridge restart, source disable/re-enable, named-session
-retargeting and removal cleanup. It never changes the user's SSH config or Herdr catalog.
+`bun run check run --build -- bun scripts/machine-dialog-regression.ts` and `bun run check run --build -- bun scripts/machine-events-browser-regression.ts` run in the browser CI lane to verify machine dialogs, roster updates, and connection handling.

@@ -1184,7 +1184,7 @@ can be apart.
   install updates itself, and with the installer and plugin steps otherwise. Raise it only in a PR
   that makes the app need a newer PC, with a changelog line, and mark code kept for older PCs
   `// COMPAT(relay): added in <v>, remove after <v+2>`. No CI job runs the app against the release tagged
-  `MIN_SERVER_VERSION`; `bun scripts/relay-e2e-regression.ts --skew <tag>` runs that check by hand.
+  `MIN_SERVER_VERSION`; verify current-client compatibility against a tagged older server checkout when changing wire behavior.
 - **Newer PC.** A PC newer than the app means the app's cached copy is out of date: the app checks
   for a newer version of itself and reloads, once. The phone app's own copy of the client
   ([native-app.md](native-app.md#the-app-carries-its-client)) never reloads: it opens the PC as it is.
