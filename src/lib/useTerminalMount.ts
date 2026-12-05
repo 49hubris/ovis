@@ -2584,6 +2584,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         if (!pane || releasedRef.current) return;
         if (deferAttach(pane)) socket.detach(pane);
       });
+      const offResizeSent = socket.onResizeSent((pane) => { if (pane === paneRef.current) term.resizeSent(); });
       releaseRef.current = () => { if (queueHeld) release(); };
       const onWatchedResize = term.onResize(({ cols, rows }) => {
         const current = paneRef.current;
@@ -2865,6 +2866,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         fittedRef.current = () => {};
         deferAttachRef.current = () => false;
         offBeforeReplay();
+        offResizeSent();
         onWatchedResize.dispose();
         window.removeEventListener("focus", back);
         window.removeEventListener("blur", leave);
