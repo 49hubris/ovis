@@ -242,9 +242,9 @@ function Brand() {
 export function App() {
   const t = useT();
   const apple = /Mac|iPhone|iPad/.test(navigator.platform);
-  const { settings, resolvedTheme, resolvedEntry, update: updateSettings } = useSettings();
+  const { settings, resolvedTheme, resolvedEntry, resolvedLanguage, update: updateSettings } = useSettings();
   const hiddenMachines = useHiddenMachines();
-  const { alerts, alertsRef, alertsOn, alertsOnRef } = useAlertPrefs({ settings });
+  const { alerts, alertsRef, alertsOn, alertsOnRef } = useAlertPrefs({ settings, resolvedLanguage });
   const { locked, setLocked, lockReason, pairCode, consumePairCode, pairingUnconfirmed, onPaired, auth, canSignOut, security, readBridgeHealth } = useAccessState({ ui: settings.uiFontFamily, chat: settings.chatFontFamily });
   const desktop = desktopAccount() !== null;
   const desktopDrive = desktop && locked === false && auth?.role === "drive" && ownWindowHere(auth) && shellMode() !== "relay";
@@ -796,7 +796,10 @@ export function App() {
   useEffect(() => {
     document.title = pageTitle(tabTitle, APP_TITLE, sessionTally.waiting);
   }, [tabTitle, sessionTally.waiting]);
-  useEffect(() => { setIconBadge(sessionTally.waiting); }, [sessionTally.waiting]);
+  const hasWaitingRoster = waitingRosters.length > 0;
+  useEffect(() => {
+    if (hasWaitingRoster) setIconBadge(sessionTally.waiting);
+  }, [hasWaitingRoster, sessionTally.waiting]);
   const nextWaiting = nextWaitingTarget(waitingRosters, { machineId: selectedMachineId, paneId: selectedPaneId });
   const openNextWaiting = (): void => { if (nextWaiting !== null) selectTarget(nextWaiting.machineId, nextWaiting.paneId); };
 
