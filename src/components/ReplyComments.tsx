@@ -86,32 +86,81 @@ const DOCK_BELOW = 560;
 
 interface Placed { quote: string; left: number; top: number }
 
+const REPLY_COMMENT_DRAFT_PREFIX = "ovis:reply-comment-draft:";
 const replyCommentDrafts = new Map<string, string>();
+const unsavedReplyCommentDrafts = new Set<string>();
+const replyCommentDraftCleared = new Set<(key: string) => void>();
 
 function replyCommentDraftKey(storageKey: string, quote: string): string {
   return `${storageKey}\n${quote}`;
 }
 
+function replyCommentDraftStorageKey(key: string): string {
+  return `${REPLY_COMMENT_DRAFT_PREFIX}${key}`;
+}
+
+function storedCommentsRaw(storageKey: string): string | null {
+  try {
+    return window.localStorage?.getItem(storageKey) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function savedCommentIds(storageKey: string, quote: string, raw?: string | null): Set<string> {
+  const ids = new Set<string>();
+  for (const item of replyComments.read(storageKey)) if (item.quote === quote) ids.add(item.id);
+  if (typeof raw === "string") {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (typeof item === "object" && item !== null && typeof (item as { id?: unknown }).id === "string"
+            && (item as { quote?: unknown }).quote === quote) {
+            ids.add((item as { id: string }).id);
+          }
+        }
+      }
+    } catch {}
+  }
+  return ids;
+}
+
 function readReplyCommentDraft(storageKey: string, quote: string): string {
   const key = replyCommentDraftKey(storageKey, quote);
-  const mem = replyCommentDrafts.get(key);
-  if (mem !== undefined) return mem;
+  if (unsavedReplyCommentDrafts.has(key)) return replyCommentDrafts.get(key) ?? "";
   try {
-    return window.sessionStorage?.getItem(`ovis:reply-comment-draft:${key}`) ?? "";
-  } catch {
-    return "";
-  }
+    const stored = window.localStorage?.getItem(replyCommentDraftStorageKey(key));
+    if (stored !== undefined) return stored ?? "";
+  } catch {}
+  return replyCommentDrafts.get(key) ?? "";
 }
 
 function writeReplyCommentDraft(storageKey: string, quote: string, text: string): void {
   const key = replyCommentDraftKey(storageKey, quote);
+  const fullKey = replyCommentDraftStorageKey(key);
   if (text === "") {
     replyCommentDrafts.delete(key);
-    try { window.sessionStorage?.removeItem(`ovis:reply-comment-draft:${key}`); } catch {}
+    unsavedReplyCommentDrafts.delete(key);
+    try { window.localStorage?.removeItem(fullKey); } catch {}
     return;
   }
   replyCommentDrafts.set(key, text);
-  try { window.sessionStorage?.setItem(`ovis:reply-comment-draft:${key}`, text); } catch {}
+  let stored = false;
+  try {
+    if (window.localStorage !== undefined) {
+      window.localStorage.setItem(fullKey, text);
+      stored = true;
+    }
+  } catch {}
+  if (stored) unsavedReplyCommentDrafts.delete(key);
+  else unsavedReplyCommentDrafts.add(key);
+}
+
+function clearSavedReplyCommentDraft(storageKey: string, quote: string): void {
+  const key = replyCommentDraftKey(storageKey, quote);
+  writeReplyCommentDraft(storageKey, quote, "");
+  for (const listener of replyCommentDraftCleared) listener(key);
 }
 
 export function ReplyCommentAction({ scroller, storageKey, paneKey }: { scroller: RefObject<HTMLDivElement | null>; storageKey: string; paneKey: string | null }) {
@@ -129,6 +178,16 @@ export function ReplyCommentAction({ scroller, storageKey, paneKey }: { scroller
   const quoteNote = useId();
   const formOpen = useRef(false);
   formOpen.current = form !== null;
+  const currentForm = useRef<(Placed & { docked: boolean }) | null>(null);
+  currentForm.current = form;
+  const openedCommentIds = useRef<ReadonlySet<string>>(new Set());
+  const dismissForm = useCallback(() => {
+    formOpen.current = false;
+    currentForm.current = null;
+    openedCommentIds.current = new Set();
+    setForm(null);
+    setComment("");
+  }, []);
 
   const place = useCallback(() => {
     if (formOpen.current) return;
@@ -186,6 +245,66 @@ export function ReplyCommentAction({ scroller, storageKey, paneKey }: { scroller
     };
   }, [scroller, place]);
 
+  useEffect(() => {
+    const onCleared = (clearedKey: string) => {
+      const openForm = currentForm.current;
+      if (openForm !== null && replyCommentDraftKey(storageKey, openForm.quote) === clearedKey) dismissForm();
+    };
+    const hasNewSaved = (quote: string, raw?: string | null): boolean => {
+      for (const id of savedCommentIds(storageKey, quote, raw)) if (!openedCommentIds.current.has(id)) return true;
+      return false;
+    };
+    const onStorage = (event: StorageEvent) => {
+      const openForm = currentForm.current;
+      if (event.key === null) {
+        replyCommentDrafts.clear();
+        unsavedReplyCommentDrafts.clear();
+        if (openForm === null) return;
+        if (hasNewSaved(openForm.quote, storedCommentsRaw(storageKey))) dismissForm();
+        else setComment("");
+        return;
+      }
+      if (event.key.startsWith(REPLY_COMMENT_DRAFT_PREFIX)) {
+        const changedKey = event.key.slice(REPLY_COMMENT_DRAFT_PREFIX.length);
+        replyCommentDrafts.delete(changedKey);
+        unsavedReplyCommentDrafts.delete(changedKey);
+        if (openForm !== null && replyCommentDraftKey(storageKey, openForm.quote) === changedKey && event.newValue === null) {
+          if (hasNewSaved(openForm.quote, storedCommentsRaw(storageKey))) dismissForm();
+          else setComment("");
+        }
+        return;
+      }
+      if (event.key === storageKey) {
+        if (unsavedReplyCommentDrafts.size > 0 && typeof event.newValue === "string") {
+          try {
+            const parsed: unknown = JSON.parse(event.newValue);
+            if (Array.isArray(parsed)) {
+              for (const item of parsed) {
+                if (typeof item === "object" && item !== null && typeof (item as { quote?: unknown }).quote === "string") {
+                  const key = replyCommentDraftKey(storageKey, (item as { quote: string }).quote);
+                  replyCommentDrafts.delete(key);
+                  unsavedReplyCommentDrafts.delete(key);
+                }
+              }
+            }
+          } catch {}
+        }
+        if (openForm !== null && hasNewSaved(openForm.quote, event.newValue)) {
+          const key = replyCommentDraftKey(storageKey, openForm.quote);
+          replyCommentDrafts.delete(key);
+          unsavedReplyCommentDrafts.delete(key);
+          dismissForm();
+        }
+      }
+    };
+    replyCommentDraftCleared.add(onCleared);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      replyCommentDraftCleared.delete(onCleared);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [storageKey, dismissForm]);
+
   const open = (placed: Placed) => {
     pressing.current = false;
     const host = layer.current;
@@ -193,6 +312,7 @@ export function ReplyCommentAction({ scroller, storageKey, paneKey }: { scroller
     const height = host?.clientHeight ?? 0;
     const docked = width < DOCK_BELOW;
     const left = docked ? EDGE : Math.min(placed.left, Math.max(width - FORM_W - EDGE, EDGE));
+    openedCommentIds.current = savedCommentIds(storageKey, placed.quote, storedCommentsRaw(storageKey));
     setOffer(null);
     setComment(readReplyCommentDraft(storageKey, placed.quote));
     setForm({ ...placed, left, top: Math.min(placed.top, Math.max(height - 220, EDGE)), docked });
@@ -238,12 +358,11 @@ export function ReplyCommentAction({ scroller, storageKey, paneKey }: { scroller
   };
   const save = () => {
     if (form === null || comment.trim() === "") return;
-    if (!replyComments.add(storageKey, form.quote, comment)) return;
-    writeReplyCommentDraft(storageKey, form.quote, "");
+    const { quote: savedQuote } = form;
+    if (!replyComments.add(storageKey, savedQuote, comment)) return;
+    dismissForm();
+    clearSavedReplyCommentDraft(storageKey, savedQuote);
     getSelection()?.removeAllRanges();
-    formOpen.current = false;
-    setForm(null);
-    setComment("");
   };
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return;

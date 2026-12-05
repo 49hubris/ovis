@@ -7,13 +7,15 @@ import { ReplyCommentAction } from "./ReplyComments.tsx";
 
 const KEY = "ovis:reply-comments:test-pane";
 const QUOTE = "the quoted words";
+const OTHER_QUOTE = "another sentence";
 const DRAFT_KEY = `ovis:reply-comment-draft:${KEY}\n${QUOTE}`;
+const OTHER_DRAFT_KEY = `ovis:reply-comment-draft:${KEY}\n${OTHER_QUOTE}`;
 
 /** One split slot showing the pane's chat: its own scroller and its own comment layer. */
 function Slot({ name }: { name: string }) {
   const scroller = useRef<HTMLDivElement>(null);
   return <div data-slot={name}>
-    <div ref={scroller}><div className="chat-turn-agent"><div className="markdown"><p>{QUOTE}</p></div></div></div>
+    <div ref={scroller}><div className="chat-turn-agent"><div className="markdown"><p data-quote="primary">{QUOTE}</p><p data-quote="other">{OTHER_QUOTE}</p></div></div></div>
     <ReplyCommentAction scroller={scroller} storageKey={KEY} paneKey={null} />
   </div>;
 }
@@ -42,8 +44,8 @@ describe("reply comment drafts in two split slots of one pane", () => {
   });
 
   const slot = (name: string): Element => document.querySelector(`[data-slot="${name}"]`)!;
-  const openForm = async (name: string) => {
-    const words = slot(name).querySelector(".markdown p")!;
+  const openForm = async (name: string, which: "primary" | "other" = "primary") => {
+    const words = slot(name).querySelector(`.markdown p[data-quote="${which}"]`)!;
     const range = document.createRange();
     range.selectNodeContents(words);
     await act(async () => {
@@ -69,17 +71,75 @@ describe("reply comment drafts in two split slots of one pane", () => {
     expect(b.value).toBe("first");
     await page.type(b, "first, then more");
     await press("a", "Cancel");
-    expect(sessionStorage.getItem(DRAFT_KEY)).toBe("first, then more");
+    expect(localStorage.getItem(DRAFT_KEY)).toBe("first, then more");
   });
 
-  it("a comment saved in one slot is not brought back as a draft by closing the other (#3466 item 2, same window)", async () => {
+  it("saving in one slot closes and clears another still-open split form for the same quote (#3466 item 2)", async () => {
     await page.render(<SettingsProvider><Slot name="a" /><Slot name="b" /></SettingsProvider>);
-    await page.type(await openForm("a"), "the comment");
-    await openForm("b");
+    await page.type(await openForm("a"), "duplicate comment");
+    const b = await openForm("b");
+    expect(b.value).toBe("duplicate comment");
     await press("a", "Save");
-    expect(replyComments.read(KEY).map((c) => c.comment)).toEqual(["the comment"]);
-    await press("b", "Cancel");
-    expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
+    expect(replyComments.read(KEY).map((c) => c.comment)).toEqual(["duplicate comment"]);
+    expect(localStorage.getItem(DRAFT_KEY)).toBeNull();
+    // the other slot's form closed so typing there cannot re-write a stale draft or save a duplicate
+    expect(slot("b").querySelectorAll(".reply-comment-field").length).toBe(0);
     expect((await openForm("a")).value).toBe("");
+    expect((await openForm("b")).value).toBe("");
+  });
+
+  it("saving one quote leaves a still-open split form for a different quote untouched (#3466 item 2)", async () => {
+    await page.render(<SettingsProvider><Slot name="a" /><Slot name="b" /></SettingsProvider>);
+    await page.type(await openForm("a", "primary"), "first comment");
+    await page.type(await openForm("b", "other"), "second draft");
+    await press("a", "Save");
+    expect(localStorage.getItem(DRAFT_KEY)).toBeNull();
+    expect(localStorage.getItem(OTHER_DRAFT_KEY)).toBe("second draft");
+    const otherField = slot("b").querySelector<HTMLTextAreaElement>(".reply-comment-field");
+    expect(otherField !== null).toBe(true);
+    expect(otherField!.value).toBe("second draft");
+  });
+
+  it("saving in another window clears a closed draft and closes an open form via storage events (#3466 item 2)", async () => {
+    await page.render(<SettingsProvider><Slot name="a" /></SettingsProvider>);
+    const field = await openForm("a");
+    await page.type(field, "cross-window draft");
+    expect(localStorage.getItem(DRAFT_KEY)).toBe("cross-window draft");
+
+    // Simulate another browser window saving this comment to shared localStorage and removing the draft.
+    const savedList = JSON.stringify([{ id: "other-win-1", quote: QUOTE, comment: "cross-window draft" }]);
+    localStorage.setItem(KEY, savedList);
+    localStorage.removeItem(DRAFT_KEY);
+    await act(async () => {
+      page.window.dispatchEvent(new page.window.StorageEvent("storage", { key: KEY, newValue: savedList }));
+      page.window.dispatchEvent(new page.window.StorageEvent("storage", { key: DRAFT_KEY, oldValue: "cross-window draft" }));
+    });
+
+    // The open form in this window closed and reopening starts empty.
+    expect(slot("a").querySelectorAll(".reply-comment-field").length).toBe(0);
+    expect((await openForm("a")).value).toBe("");
+  });
+
+  it("saving in another window clears a draft previously closed in this window (#3466 item 2)", async () => {
+    await page.render(<SettingsProvider><Slot name="a" /></SettingsProvider>);
+    await page.type(await openForm("a"), "closed draft");
+    await press("a", "Cancel");
+    expect(localStorage.getItem(DRAFT_KEY)).toBe("closed draft");
+
+    // Another window saves and clears the shared draft while this window's form is closed.
+    localStorage.removeItem(DRAFT_KEY);
+    expect((await openForm("a")).value).toBe("");
+  });
+
+  it("clearing the shared draft in another window empties this window's open form even without a saved-list event (#3466 item 2)", async () => {
+    await page.render(<SettingsProvider><Slot name="a" /></SettingsProvider>);
+    const field = await openForm("a");
+    await page.type(field, "in-progress draft");
+    localStorage.removeItem(DRAFT_KEY);
+    await act(async () => {
+      page.window.dispatchEvent(new page.window.StorageEvent("storage", { key: DRAFT_KEY, oldValue: "in-progress draft" }));
+    });
+    expect(slot("a").querySelector<HTMLTextAreaElement>(".reply-comment-field")?.value ?? "").toBe("");
+    expect(localStorage.getItem(DRAFT_KEY)).toBeNull();
   });
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
+import { Window } from "happy-dom";
 import { hex, over, rgb } from "./colorMath.ts";
 import { contrastRatio } from "./terminalFold.ts";
 import { customRow, readThemeFile } from "./customThemes.ts";
@@ -123,5 +124,43 @@ describe("theme contrast", () => {
     const colors = Object.fromEntries(Object.entries(customRow(file.theme, "dark").vars ?? {}).map(([role, value]) => [`--${role}`, value]));
     const pill = hex(over(rgb(colors["--accent"]!), rgb(colors["--bg"]!), 0.07));
     expect(contrastRatio(paint(declared(EDITORIAL_CODE, "color"), colors), pill)!).toBeGreaterThanOrEqual(TEXT_FLOOR);
+  });
+});
+
+describe("prefers-contrast: more (#3466 item 6)", () => {
+  it("upgrades --border to --border-strong for every built-in theme and base root selector", async () => {
+    const moreContrastCss = css.replace(/@media\s*\(\s*prefers-contrast:\s*more\s*\)/g, "@media all");
+    expect(moreContrastCss).not.toBe(css);
+    const window = new Window({ width: 1024, height: 768 });
+    try {
+      const style = window.document.createElement("style");
+      style.textContent = moreContrastCss;
+      window.document.head.appendChild(style);
+      const root = window.document.documentElement;
+      const failures: string[] = [];
+      const check = (label: string, expectedStrong: string) => {
+        const computed = window.getComputedStyle(root);
+        const border = computed.getPropertyValue("--border").trim().toLowerCase();
+        const strong = computed.getPropertyValue("--border-strong").trim().toLowerCase();
+        if (border !== expectedStrong.toLowerCase() || border !== strong) {
+          failures.push(`${label}: --border is ${border || "(empty)"}, expected --border-strong ${expectedStrong} (computed ${strong})`);
+        }
+      };
+
+      // Base :root (no attributes) and [data-theme="light"] (no data-palette)
+      check(":root", resolveEntry(blocks, "amber", "dark").resolved["--border-strong"]!);
+      root.dataset["theme"] = "light";
+      check('[data-theme="light"]', resolveEntry(blocks, "amber", "light").resolved["--border-strong"]!);
+
+      // Every supported theme entry (all 25 built-in dark/light palettes)
+      for (const entry of SUPPORTED_ENTRIES) {
+        root.dataset["theme"] = entry.mode;
+        root.dataset["palette"] = entry.id;
+        check(`${entry.id}/${entry.mode}`, resolveEntry(blocks, entry.id, entry.mode).resolved["--border-strong"]!);
+      }
+      expect(failures).toEqual([]);
+    } finally {
+      await window.happyDOM.close();
+    }
   });
 });
