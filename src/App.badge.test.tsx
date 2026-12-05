@@ -130,6 +130,16 @@ it("does not clear another window's app badge before this window receives a conn
   });
 });
 
+it("clears the app badge, as the title, when the roster it counted goes away", async () => {
+  await withBadgeApp(async ({ calls, deliverMachines, pushMachines }) => {
+    await deliverMachines([{ id: "local", name: "Test PC", kind: "local", enabled: true, state: "connected", error: null, snapshot: snapshotWithStatus("blocked") }]);
+    expect(calls).toEqual(["set 1"]);
+
+    await pushMachines([{ id: "local", name: "Test PC", kind: "local", enabled: true, state: "disconnected", error: null, snapshot: null }]);
+    expect(calls).toEqual(["set 1", "clear"]);
+  });
+});
+
 it("clears the app badge once the first connected roster snapshot confirms zero waiting agents", async () => {
   await withBadgeApp(async ({ calls, deliverMachines }) => {
     expect(calls).toEqual([]);
