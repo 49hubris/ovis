@@ -89,6 +89,19 @@ test("after a resize this terminal sent, a redraw the program writes in parts is
   t.term.dispose();
 });
 
+test("a redraw written whole after a resize this terminal sent is drawn once output is quiet for a frame", async () => {
+  const t = await framedTerminal(136, 48);
+  t.at(0, AGY_SCREEN);
+  t.until(50);
+  t.term.resizeSent();
+  t.at(130, `${AGY_CLEAR}${AGY_REDRAW}`);
+  t.until(400);
+  const shown = t.since(130)[0];
+  expect(shown?.filled).toBe(9);
+  expect(shown!.t - 130).toBeLessThanOrEqual(40);
+  t.term.dispose();
+});
+
 test("output with no resize sent before it is drawn in the next frame, a cleared screen too", async () => {
   const t = await framedTerminal(136, 48);
   t.at(0, AGY_SCREEN);

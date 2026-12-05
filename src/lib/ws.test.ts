@@ -1009,17 +1009,17 @@ it("tells its listeners each size it sends for a pane, and not one it skips", ()
   client.connect();
   FakeSocket.last.open();
   const sent: string[] = [];
-  const off = client.onResizeSent((pane) => sent.push(pane));
+  const off = client.onResizeSent((pane, cols, rows) => sent.push(`${pane} ${cols}x${rows}`));
   try {
     client.attach("w1:p1", 40, 20);
     client.resize("w1:p1", 40, 20);
     expect(sent).toEqual([]);
     client.resize("w1:p1", 53, 33);
     client.resize("w1:p1", 53, 33, true);
-    expect(sent).toEqual(["w1:p1", "w1:p1"]);
+    expect(sent).toEqual(["w1:p1 53x33", "w1:p1 53x33"]);
     off();
     client.resize("w1:p1", 70, 24, true);
-    expect(sent).toEqual(["w1:p1", "w1:p1"]);
+    expect(sent).toEqual(["w1:p1 53x33", "w1:p1 53x33"]);
   } finally {
     client.close();
   }
