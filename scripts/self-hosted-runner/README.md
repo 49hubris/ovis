@@ -639,7 +639,10 @@ share the VM, the heavy run under `nice`.
   whenever they fit, busy pool or not, and herdr-core live contract too instead of GitHub-hosted. They fit while the VM
   jobs queued or running (started within the hour), with this run's six browser jobs and one herdr-core job, stay at
   seven or fewer: one run's browser jobs at a time, and of ten VMs two or three stay free for `dori heavy` (whose probe
-  skips a VM with a job and runs on the maintainer PC when none is free). A run that does not fit keeps the rule above.
+  skips a VM with a job and runs on the maintainer PC when none is free). A run that does not fit keeps the rule above,
+  so a busy pool no longer overflows to the VMs beyond that limit: its jobs wait for the pool, then go GitHub-hosted.
+  The limit is read once per run at Detect changes: two runs routed within seconds of each other can both see room and
+  send twelve jobs; the extra ones wait for a VM. Lower `vm_max` in `scripts/ci-runner-route.sh` if that happens often.
   The browser parts take about 300 s on a VM against 480 s on the P620 or hosted. The same freshness and queue checks
   apply; a merge queue run counts as a pull request when `CI_QUEUE_SELF_HOSTED` is `true`. Fast checks and Integration
   tests stay on the pool (`CONFIG_UNIX_DIAG`, above; Integration tests take about 17 minutes on 4 vCPUs).

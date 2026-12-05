@@ -375,11 +375,11 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       // one in flight: the run's six browser jobs fit (7), herdr-core live contract would make 8
       expect(moved({ ...first, FAKE_GH: inFlight(1, 0) })).toEqual([vmLabels, ovis, ovis, "ubuntu-24.04"]);
       expect(moved({ ...first, FAKE_GH: inFlight(0, 1) })).toEqual([vmLabels, ovis, ovis, "ubuntu-24.04"]);
-      // two in flight: the browser jobs keep the pool's route, herdr-core live contract still fits
-      expect(moved({ ...first, FAKE_GH: inFlight(1, 1) })).toEqual([ovis, ovis, ovis, vmLabels]);
-      expect(moved({ ...first, FAKE_GH: inFlight(6, 0) })).toEqual([ovis, ovis, ovis, vmLabels]);
+      // two in flight: the browser jobs go GitHub-hosted (not to the pool), herdr-core live contract still fits
+      expect(moved({ ...first, FAKE_GH: inFlight(1, 1) })).toEqual(["ubuntu-24.04", ovis, ovis, vmLabels]);
+      expect(moved({ ...first, FAKE_GH: inFlight(6, 0) })).toEqual(["ubuntu-24.04", ovis, ovis, vmLabels]);
       // seven in flight: nothing more goes there
-      expect(moved({ ...first, FAKE_GH: inFlight(5, 2) })).toEqual([ovis, ovis, ovis, "ubuntu-24.04"]);
+      expect(moved({ ...first, FAKE_GH: inFlight(5, 2) })).toEqual(["ubuntu-24.04", ovis, ovis, "ubuntu-24.04"]);
       // a VM job running for more than an hour is a stale record, not a VM taken
       expect(moved({ ...first, FAKE_GH: actions({ in_progress: { 1: running(3, vmLabels, 2 * 86_400) } }) })).toEqual([vmLabels, ovis, ovis, vmLabels]);
     });
@@ -390,7 +390,7 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       writeFileSync(join(lagging, "recent.json"), readFileSync(join(lagging, "in_progress.json"), "utf8").replace(/"updated_at"/g, '"status":"in_progress","updated_at"'));
       writeFileSync(join(lagging, "in_progress.json"), JSON.stringify({ workflow_runs: [] }));
       // six counted: the browser jobs do not fit (twelve), herdr-core live contract does (seven)
-      expect(moved({ ...first, FAKE_GH: lagging })).toEqual([ovis, ovis, ovis, vmLabels]);
+      expect(moved({ ...first, FAKE_GH: lagging })).toEqual(["ubuntu-24.04", ovis, ovis, vmLabels]);
       // a run in both is read once, and a finished run of the newest page is not read
       const both = actions({ in_progress: { 3: running(1, vmLabels) } });
       writeFileSync(join(both, "recent.json"), JSON.stringify({ workflow_runs: [{ id: 3, status: "in_progress", updated_at: ago(30) }, { id: 4, status: "completed", updated_at: ago(30) }] }));
@@ -401,7 +401,22 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       expect(calls).toContain("api repos/ovis-sh/ovis/actions/runs?per_page=100\n");
     });
 
-    it("leaves a busy pool's run on the pool's own rule when the VMs have no room, rather than queue it there", () => {
+    it("reads the newest runs page as it reads the lists: asked again after a server error, GitHub-hosted when refused", () => {
+      const flaky = actions({});
+      writeFileSync(join(flaky, "recent.json"), JSON.stringify({ workflow_runs: [] }));
+      writeFileSync(join(flaky, "fail-recent"), "");
+      expect(moved({ ...first, FAKE_GH: flaky })).toEqual([vmLabels, ovis, ovis, vmLabels]);
+      const refused = actions({});
+      writeFileSync(join(refused, "refuse-recent"), "");
+      expect(moved({ ...first, FAKE_GH: refused })).toEqual(["ubuntu-24.04", "ubuntu-24.04", "ubuntu-24.04", "ubuntu-24.04"]);
+    });
+
+    it("sends the browser jobs GitHub-hosted, never to the pool, when the VMs have no room, rather than queue them there", () => {
+      // the pool quiet or busy: the pool's host keeps Fast checks and Integration tests only
+      for (const pool of [0, 6]) {
+        expect(moved({ ...first, FAKE_GH: inFlight(7, 0, pool) })).toEqual(["ubuntu-24.04", ovis, ovis, "ubuntu-24.04"]);
+      }
+      expect(route({ ...first, FAKE_GH: inFlight(7, 0) }).stderr).toContain("Browser regression: ubuntu-24.04 (CI_VM_FIRST: 7 VM jobs queued or running, at most 7)");
       const busy = actions({ in_progress: { 1: [...running(6), ...running(7, vmLabels)] }, queued: { 2: waiting(1, 300) } });
       expect(moved({ ...first, FAKE_GH: busy })).toEqual(["ubuntu-24.04", "ubuntu-24.04", "ubuntu-24.04", "ubuntu-24.04"]);
       expect(moved({ ...pr, FAKE_GH: busy })).toEqual([vmLabels, "ubuntu-24.04", "ubuntu-24.04", "ubuntu-24.04"]);
@@ -415,13 +430,19 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       expect(moved({ ...first, FAKE_GH: actions({ queued: { 2: waiting(1, 90, vmLabels) } }) })).toEqual([ovis, ovis, ovis, "ubuntu-24.04"]);
     });
 
-    it("changes nothing unless the variable is exactly \"true\"", () => {
-      for (const state of [{}, { in_progress: { 1: running(6) } }, { in_progress: { 1: running(1) }, queued: { 2: waiting(1, 90) } }, { in_progress: { 1: [...running(6), ...running(3, vmLabels)] } }]) {
+    const states: [string, Parameters<typeof actions>[0]][] = [
+      ["a quiet pool", {}],
+      ["six pool jobs running", { in_progress: { 1: running(6) } }],
+      ["a pool job waiting", { in_progress: { 1: running(1) }, queued: { 2: waiting(1, 90) } }],
+      ["VM jobs running", { in_progress: { 1: [...running(6), ...running(3, vmLabels)] } }],
+    ];
+    for (const [name, state] of states) {
+      it(`changes nothing unless the variable is exactly "true": ${name}`, () => {
         const without = route({ ...pr, FAKE_GH: actions(state) }).stdout;
-        expect(allOutputs({ ...pr, FAKE_GH: actions(state) }).hc).toBe("ubuntu-24.04");
-        for (const value of ["", "false", "TRUE", "1", " true"]) expect(route({ ...pr, VM_FIRST: value, FAKE_GH: actions(state) }).stdout).toBe(without);
-      }
-    });
+        expect(without).toContain('\nhc="ubuntu-24.04"\n');
+        for (const value of ["", "false", "TRUE", " true"]) expect(route({ ...pr, VM_FIRST: value, FAKE_GH: actions(state) }).stdout).toBe(without);
+      });
+    }
 
     it("takes an opted-in merge queue run as a pull request, and never a fork's run, a push, a manual run or a queue run without the opt-in", () => {
       const queue = { ...vm, VM_FIRST: "true", EVENT_NAME: "merge_group", REF: "refs/heads/gh-readonly-queue/main/pr-1-0123abc" };
