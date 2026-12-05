@@ -10,17 +10,16 @@ import { resolveAgent } from "./pane-context.ts";
 import { processAlive, processStartedAt, processStartUpperBoundAsync } from "./process-start.ts";
 import { commandInvocations, commandOutcome, CommandReservations, dialogSettlingScreen, ownsCommandDialog, WINDOW_MS as COMMAND_WINDOW_MS, type CommandSend } from "./outcome.ts";
 import { codexTranscriptPath, paneCodexHomePlaced, unansweredCodexQuestions } from "./codex.ts";
-import { HerdrError, paneGet, paneProcessInfo, paneRead, paneScrollInfo, paneSendKeys, paneSendText, type ProcessInfo } from "./herdr/client.ts";
-import { isKiroChatProcess, kiroRecordStillOpenInFile } from "./kiro.ts";
+import { HerdrError, paneProcessInfo, paneRead, paneScrollInfo, paneSendKeys, paneSendText, type ProcessInfo } from "./herdr/client.ts";
+import { isKiroChatProcess } from "./kiro.ts";
 import { plainPosixShell } from "./shell-agent.ts";
-import { kiroRecord } from "./dialogs/kiro-record.ts";
-import { isPiProcess, piTranscriptPath } from "./pi.ts";
+import { piTranscriptPath } from "./pi.ts";
 import { heldOmoProcess } from "./omo.ts";
-import { OmoAskReader, ompAsksAfter, type OmoAsks } from "./omo-ask.ts";
-import { ompCallPrompt, ompFormPrompt, ompMarkdownPrompt, ompOpenCall, ompStepPrompt } from "./omp-ask.ts";
+import { OmoAskReader, type OmoAsks } from "./omo-ask.ts";
+import { ompCallPrompt, ompFormPrompt, ompMarkdownPrompt, ompStepPrompt } from "./omp-ask.ts";
 import { ompFormOnScreen, ompFormTextareaFocus } from "./dialogs/omp-form.ts";
 import { gjcCallStillOpen, gjcCallStillOpenInFile, withGjcFallback } from "./gjc-ask.ts";
-import { answerPiAskUser, bindPiAsk, piAskActivity, piAskUserPrompt } from "./pi-ask-bridge.ts";
+import { bindPiAsk, piAskActivity, piAskUserPrompt } from "./pi-ask-bridge.ts";
 import { badRequest, errorResponse, jsonResponse, setRequestRoute } from "./http.ts";
 import { claudePlanFile } from "./claude-plan.ts";
 import { heldQuestionAnswer, showsHeldQuestion } from "./claude-question.ts";
@@ -28,7 +27,7 @@ import { heldBody, type ApprovalDialog, type ApprovalHub, type CommandEvent } fr
 import { acpPrompt, answerAcpPrompt, type AcpCards } from "./approvals/acp.ts";
 import { answerCmdCard, cmdCard, cmdPending } from "./approvals/cmd-card.ts";
 import { crossPcCard, crossPcCards } from "./agent-tools/cards.ts";
-import { listPendingPermissions, listPendingQuestionForms, openCodePermissionsRead, openCodeService, replyOpenCodeForm, replyOpenCodePermission, withShellInput } from "./opencode-service.ts";
+import { listPendingPermissions, listPendingQuestionForms, openCodePermissionsRead, openCodeService, withShellInput } from "./opencode-service.ts";
 import { opencodeSessionId } from "./opencode.ts";
 import { agentPickerWaits, registry, SCREEN_READ_AGENTS } from "./dialogs/registry.ts";
 import { ANSI_RE, type AnswerStep, KEY, type OmoAsk, type ParsedPrompt, type PromptDraft, cleanLine, findLastIndex, finishPrompt, isDivider, keySteps, navigationKeys, own, parsedByPublicPrompt, publicPrompt } from "./dialogs/shared.ts";
@@ -53,7 +52,7 @@ import { gjcCustomEditorMatches, parseFallbackPrompt } from "./dialogs/fallback.
 import { withRecord } from "./dialogs/record.ts";
 import { isHermesInstalledLauncher, titleStatus } from "./agent-identity.ts";
 import { recordFor, recordRequest, recordSettled, type RecordOutcome, withAgentRecord } from "./record-cards.ts";
-import { answerServed, questionClosed, withServedAsk } from "./codex-question.ts";
+import { answerServed, withServedAsk } from "./codex-question.ts";
 import { SUGGESTION_READ_MS, claudeHeldIsGrey, claudeInputBoxContent, claudeInputDraft, claudeRestoredDraft, parseClaudeSuggestion, viewportShowsLive } from "./claude-input.ts";
 import { parseGjcSuggestion, parseOmpSuggestion } from "./omp-input.ts";
 import { OMO_FORM_RE, omoAskOf, omoAsksFor } from "./omo-questions.ts";
@@ -61,6 +60,10 @@ import { answerOmoPending } from "./omo-answer.ts";
 import { omoPaneSocket } from "./command-data-send.ts";
 import { codexQueuedPrompt, queuedQuestionCount, type QueueFront } from "./codex-queue.ts";
 import { OpenCodePromptState } from "./opencode-prompt.ts";
+import { responderAnswer } from "./prompt-answer/index.ts";
+import { ompAskReader } from "./prompt-answer/omp.ts";
+import { piOwnsInput } from "./prompt-answer/pi.ts";
+import { type AnswerTurn, KeyRefused, promptChanged, RecordChanged, untilAborted } from "./prompt-answer/shared.ts";
 export { removedInvisible } from "./dialogs/claude.ts";
 export type { OmoAsk } from "./dialogs/shared.ts";
 export { parseFallbackPrompt } from "./dialogs/fallback.ts";
@@ -69,6 +72,7 @@ export { hermesInputDraft } from "./hermes-input.ts";
 export { OpenCodePromptState } from "./opencode-prompt.ts";
 export { openOmoAsks, pendingOmoAsk } from "./omo-questions.ts";
 export { codexQueuedPrompt } from "./codex-queue.ts";
+export { KeyRefused } from "./prompt-answer/shared.ts";
 
 const heldCandidates = new Map<string, { text: string; at: number }>();
 const HELD_WINDOW_MS = 10 * 60_000;
@@ -709,16 +713,6 @@ const openCodeClosed = new Map<string, { sessionID: string; at: number }>();
 
 const defaultOpenCodeState = new OpenCodePromptState();
 
-/** Whether herdr reports the pane running OpenCode on this session now: a card's binding, read again after an awaited lookup. */
-async function openCodePaneOn(paneId: string, sessionID: string, openCodeState: OpenCodePromptState, deadlineAt: number): Promise<boolean> {
-  const before = openCodeState.checkpoint();
-  const snapshot = await openCodeState.snapshot(Math.max(1, deadlineAt - Date.now())).catch(() => null);
-  if (!snapshot) return false;
-  openCodeState.reconcile(snapshot.panes, before);
-  const live = snapshot.panes.find((candidate) => candidate.pane_id === paneId);
-  return !!live && live.agent === "opencode" && opencodeSessionId(live) === sessionID;
-}
-
 /** Each pane's rollout, resolved for its collapsed queue: a poll every 2s would otherwise redo it. */
 const queueRollouts = new Map<string, { path: string | null; at: number }>();
 const QUEUE_ROLLOUT_MS = 15_000;
@@ -858,8 +852,6 @@ async function piAskRefusesKeys(paneId: string, signal?: AbortSignal): Promise<b
   return await piAskActivity(paneId, signal) !== "absent";
 }
 
-export class KeyRefused extends Error {}
-
 class PiAskFormOpen extends KeyRefused {}
 
 /**
@@ -876,35 +868,7 @@ async function ompOwnsInput(paneId: string, signal?: AbortSignal): Promise<boole
   return agentProcesses(info?.foreground_processes ?? [], "omp").length > 0;
 }
 
-function untilAborted<T>(look: Promise<T>, signal?: AbortSignal): Promise<T | undefined> {
-  const settled = look.catch(() => undefined);
-  if (!signal) return settled;
-  if (signal.aborted) return Promise.resolve(undefined);
-  return new Promise((resolve) => {
-    const stop = (): void => resolve(undefined);
-    signal.addEventListener("abort", stop, { once: true });
-    void settled.then((value) => { signal.removeEventListener("abort", stop); resolve(value); });
-  });
-}
-
 class OmpNotInFront extends KeyRefused {}
-
-class PiNotInFront extends KeyRefused {}
-
-/**
- * Whether pi itself holds the pane's input, as ompOwnsInput asks for omp: the screen pi leaves behind
- * when it ends, its last dialog with one line of the shell's under it, reads like a dialog over an
- * extension's status line (piFooterLines), and a key answered there would go to the shell. herdr
- * names an omo pane pi too, and omo is pi's own build. Unknown (herdr did not answer) is not pi's.
- * Windows lists no foreground process group: read as before. A cancelled answer's signal is not
- * awaited here: its moves end as they did before this look (the answer path decides on cancelling).
- */
-async function piOwnsInput(paneId: string): Promise<boolean> {
-  if (process.platform === "win32") return true;
-  const info = await paneProcessInfo(paneId).catch(() => null);
-  return (info?.foreground_processes ?? []).some((entry) => isPiProcess(entry.argv ?? [])
-    || agentProcesses([entry], "pi").length > 0 || agentProcesses([entry], "omo").length > 0);
-}
 
 /**
  * Whether Hermes holds the pane's input (it is the pane's foreground process), not a shell it was
@@ -989,28 +953,6 @@ async function beforeKey(paneId: string, agent: string, deadline: AbortSignal): 
   if (agent === "pi" && await piAskRefusesKeys(paneId, deadline)) throw new PiAskFormOpen();
   if (agent === "omp" && !(await ompOwnsInput(paneId, deadline))) throw new OmpNotInFront();
 }
-
-class DshNotAsking extends KeyRefused {}
-
-async function dshAsks(paneId: string, signal: AbortSignal): Promise<boolean> {
-  const pane = await untilAborted(paneGet(paneId), signal);
-  return pane?.agent === "dsh-tui" && pane.agent_status === "blocked";
-}
-
-class OmpCallChanged extends KeyRefused {}
-
-/** The request a card read from its agent's record is no longer the one the record holds open (record-cards.ts). */
-class RecordChanged extends KeyRefused {}
-
-async function ompCallStillOpen(paneId: string, cwd: string, call: string, deadline: AbortSignal): Promise<boolean> {
-  if (!cwd) return false;
-  const open = await untilAborted((async () => {
-    const path = (await ompTranscriptPath(paneId, cwd)).path;
-    return ompOpenCall(ompAskReader.read(path), path);
-  })(), deadline);
-  return open === call;
-}
-const ompAskReader = new OmoAskReader(ompAsksAfter);
 
 export type OmpLookups = Map<string, { path: string; open: OmoAsks; failures: number }>;
 const ompLookups: OmpLookups = new Map();
@@ -1586,10 +1528,6 @@ export type AnswerWay = "native" | "record" | "screen";
 const readFromRecord = (parsed: ParsedPrompt): boolean =>
   parsed.omoQuestion !== undefined || parsed.ompCall !== undefined || parsed.copilotAsk !== undefined || parsed.record !== undefined || parsed.responder.startsWith("pi-questionnaire-");
 
-function promptChanged(): Response {
-  return jsonResponse({ error: { code: "prompt_changed", message: "The interactive prompt changed; reopen it and try again." } }, 409);
-}
-
 export interface PromptRequestOptions {
   serialize?: <T>(paneId: string, task: () => Promise<T>) => Promise<T>;
   codexHome?: string;
@@ -1919,31 +1857,28 @@ async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer
       waitedOn = waitingKindOf(prompt) !== undefined;
 
       const parsedPrompt = parsedByPublicPrompt.get(prompt);
-      /** the answer went to the agent with no key: a command the chat sent that opened this card has that as its evidence */
-      const deliveredNatively = (): void => {
-        delivered = "native";
-        const sent = chatSent.get(body.pane_id)?.commands.at(-1);
-        if (sent?.dialogId === prompt.id) noteCommandEvidence(body.pane_id, sent.id, { kind: "native", at: Date.now() });
+      const turn: AnswerTurn | undefined = parsedPrompt && {
+        body, agent, pane, parsed: parsedPrompt, signal: request.signal, deadline, deadlineAt, openCodeState, openCodeStateDir: options.openCodeStateDir,
+        asking: () => askings.get(body.pane_id),
+        endAsking: () => askingEnded(body.pane_id),
+        delivered: () => {
+          delivered = "native";
+          const sent = chatSent.get(body.pane_id)?.commands.at(-1);
+          if (sent?.dialogId === prompt.id) noteCommandEvidence(body.pane_id, sent.id, { kind: "native", at: Date.now() });
+        },
+        formAnswered: () => formAnswered(body.pane_id),
       };
-      // before each key: the look the key needs (beforeKey), then, for an omp card read under an open ask call, that
-      // call is still the pane's one open call: omp asking again since the last read takes none of this card's keys
-      const ompCall = agent === "omp" ? parsedPrompt?.ompCall : undefined;
-      const guardKey = async (paneId: string, keyAgent: string, signal: AbortSignal): Promise<void> => {
-        await keyGuard(paneId, keyAgent, signal);
-        // a key-driven card of pi's own goes to pi only while pi holds the pane (piOwnsInput)
-        if (parsedPrompt?.responder?.startsWith("pi-") && !(await piOwnsInput(paneId))) throw new PiNotInFront();
-        // dsh-tui's question card goes to dsh only while herdr still reports it waiting on the user: a dsh that died under
-        // the answer can leave its panel on the screen, with the shell after it taking the keys (a picker card at rest
-        // keeps main's keys)
-        if (parsedPrompt?.responder === "dsh-question" && !(await dshAsks(paneId, signal))) throw new DshNotAsking();
-        if (ompCall !== undefined && !(await ompCallStillOpen(paneId, pane.cwd ?? "", ompCall, signal))) throw new OmpCallChanged();
-        // a Codex question its server says is answered (from the terminal, or as data) takes no key, whatever the screen still shows
-        if (keyAgent === "codex" && parsedPrompt !== undefined && questionClosed(paneId, parsedPrompt)) throw new KeyRefused();
+      /** the card's responder's own part of the answer (prompt-answer/), none for a card the shared path answers alone */
+      const own = turn && responderAnswer(turn.parsed.responder);
+      // before each key: the look the key needs (beforeKey), then the responder's own
+      const guardKey = async (signal: AbortSignal): Promise<void> => {
+        await keyGuard(body.pane_id, agent, signal);
+        if (turn && own?.beforeKey) await own.beforeKey(turn, signal);
       };
       const verifyThenSend = async <T>(look: AbortSignal, guardUntil: number | null, readUntil: number,
         same: (shown: ParsedPrompt | null, screen: string, settled: ParsedPrompt | null) => boolean, write: (shown: ParsedPrompt | null) => T,
         screenOnly: boolean | "editor" | "omp-form-draft" = false): Promise<T> => {
-        const guarding = guardKey(body.pane_id, agent, look);
+        const guarding = guardKey(look);
         guarding.catch(() => undefined);
         const guarded = guardUntil === null ? await guarding.then(() => true)
           : await Promise.race([guarding.then(() => true), Bun.sleep(Math.max(0, guardUntil - Date.now())).then(() => false)]);
@@ -1978,23 +1913,8 @@ async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer
         // a card showing its record's command goes to that request only: after the screen's last read, the record must
         // still hold it open, so another request that opened meanwhile with the same command takes none of its keys
         if (parsedPrompt?.record !== undefined && (await recordRequest(body.pane_id, agent))?.id !== parsedPrompt.record.id) throw new RecordChanged();
-        // Kiro's record lookup yields: re-check the live screen and cursor immediately after it, then check the bound
-        // messages file synchronously with no further yield before write, so a cursor move during the lookup cannot
-        // commit the wrong option and a record change during the final screen read cannot take the key either.
-        if (parsedPrompt?.responder === "kiro-approval" && parsedPrompt.record !== undefined) {
-          const afterRecord = await Promise.race([liveScreen(body.pane_id).catch(() => null), Bun.sleep(Math.max(0, readUntil - Date.now())).then(() => null)]);
-          if (request.signal.aborted || afterRecord === null || Date.now() > readUntil) throw new KeyRefused();
-          const reparsed = parsePrompt("kiro", afterRecord);
-          const rebound = reparsed?.responder === "kiro-approval" ? withRecord(reparsed, parsedPrompt.record, afterRecord, kiroRecord) : null;
-          if (!same(rebound, afterRecord, rebound)) throw new KeyRefused();
-          if (!kiroRecordStillOpenInFile(parsedPrompt.record.id, kiroRecord.pending)) throw new RecordChanged();
-        }
-        // pi's select and confirm compare by the dialog drawn, which pi leaves on the screen when it ends, and a
-        // dialog moved off its first row has no card to compare: pi must still hold the pane after this read too
-        if ((parsedPrompt?.responder === "pi-question" || parsedPrompt?.responder === "pi-confirm") && !(await piOwnsInput(body.pane_id))) throw new KeyRefused();
-        // the reads above yield: a Codex question its server said meanwhile is answered takes no key,
-        // and a gjc ask call replaced in its session file during the final screen read takes no key or paste
-        if (agent === "codex" && parsedPrompt !== undefined && questionClosed(body.pane_id, parsedPrompt)) throw new KeyRefused();
+        if (turn && own?.beforeWrite) await own.beforeWrite(turn, { same, readUntil });
+        // a gjc ask call replaced in its session file during the final screen read takes no key or paste
         if (parsedPrompt?.gjcCall !== undefined && !gjcCallStillOpenInFile(parsedPrompt.gjcCall)) throw new KeyRefused();
         return write(shown);
       };
@@ -2016,170 +1936,10 @@ async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer
         || body.option_index !== undefined || body.option_indices !== undefined || body.custom_text !== undefined)) {
         return badRequest("invalid_answer", "Next goes to another question and answers none.");
       }
-      if (parsedPrompt?.responder === "opencode-permission" && parsedPrompt.openCodePermission) {
-        const { requestID, sessionID, decisions } = parsedPrompt.openCodePermission;
-        const decision = Number.isInteger(body.option_index) ? decisions[body.option_index!] : undefined;
-        if (decision === undefined || body.option_indices !== undefined || body.custom_text !== undefined || body.step_back !== undefined
-          || body.step_index !== undefined || body.draft !== undefined) return badRequest("invalid_answer", "A valid option index is required.");
-        const asking = askings.get(body.pane_id);
-        if (!(await openCodePaneOn(body.pane_id, sessionID, openCodeState, deadlineAt)) || deadline.aborted) return promptChanged();
-        // the service as it is right before the reply: still the one service.json names, and still a 2.x one
-        const service = await openCodeService(options.openCodeStateDir, deadline, { onWindows: true });
-        const config = service && openCodePermissionsRead(service.version) ? service.config : null;
-        if (!config) return jsonResponse({ error: { code: "service_unavailable", message: "OpenCode service is not available. Your answer has not been sent." } }, 502);
-        const replied = await replyOpenCodePermission(config, sessionID, requestID, decision, deadline);
-        if (replied.ok) {
-          deliveredNatively();
-          formAnswered(body.pane_id);
-          if (askings.get(body.pane_id) === asking) askingEnded(body.pane_id);
-          // answered: no read listing it from before the reply shows it again
-          const entry = openCodeState.entries.get(body.pane_id);
-          if (entry?.sessionID === sessionID && entry.permissions) entry.permissions = entry.permissions.filter((request) => request.id !== requestID);
-          return jsonResponse({ ok: true });
-        }
-        if (replied.status === 0) return jsonResponse({ error: { code: "reply_unconfirmed", message: "OpenCode may have received your answer, but its reply did not arrive. Check the request before sending again." } }, 504);
-        // answered meanwhile, from its terminal or another client
-        if (replied.status === 404) return promptChanged();
-        return jsonResponse({ error: { code: "reply_failed", message: `Failed to reply to OpenCode's permission request (HTTP ${replied.status}).` } }, 502);
-      }
-      if (parsedPrompt?.responder === "opencode-question" && parsedPrompt.openCodeForm) {
-        const openCodeForm = parsedPrompt.openCodeForm;
-        if (!openCodeForm.available) return jsonResponse({ error: { code: "service_unavailable", message: "OpenCode service is not available. Your answer has not been sent." } }, 502);
-        const state = openCodeForm.state;
-        const asking = askings.get(body.pane_id);
-        const current = (): boolean => !deadline.aborted
-          && openCodeState.entries.get(body.pane_id) === state && state.revision === openCodeForm.revision
-          && askings.get(body.pane_id) === asking && asking?.content === parsedPrompt.id;
-        // The lookup above awaited HTTP. Neither its pane nor its form is a live binding now.
-        const stillBound = async (): Promise<boolean> =>
-          current() && await openCodePaneOn(body.pane_id, openCodeForm.sessionID, openCodeState, deadlineAt) && current();
-        if (!(await stillBound())) return promptChanged();
-        const navigating = body.step_back === true || body.step_index !== undefined;
-        const supplied = [
-          body.option_index !== undefined,
-          body.option_indices !== undefined,
-          body.custom_text !== undefined,
-        ].filter(Boolean).length;
-        const combined = parsedPrompt.multi_select && body.option_indices !== undefined && body.custom_text !== undefined && body.option_index === undefined;
-        if (supplied !== 1 && !navigating && !combined) return badRequest("invalid_answer", "Exactly one answer is required.");
-        if ((supplied > 1 && !combined) || (navigating && supplied !== 0) || (body.step_back === true && body.step_index !== undefined)
-          || (!navigating && body.draft !== undefined)) return badRequest("invalid_answer", "Exactly one answer is required.");
-
-        if (navigating) {
-          let targetStep = openCodeForm.stepIndex - 1;
-          if (body.step_index !== undefined) {
-            if (!Number.isInteger(body.step_index) || body.step_index < 0 || body.step_index >= openCodeForm.stepIndex) {
-              return badRequest("invalid_answer", "Invalid step index to step back to.");
-            }
-            targetStep = body.step_index;
-          }
-          if (targetStep < 0) {
-            return badRequest("invalid_answer", "Cannot step back from the first step.");
-          }
-
-          const draft = state.draft ? { ...state.draft, answers: { ...state.draft.answers } } : {
-            formId: openCodeForm.formId,
-            stepIndex: targetStep,
-            answers: {},
-            updatedAt: openCodeState.now(),
-          };
-          if (body.draft !== undefined) {
-            if (typeof body.draft !== "object" || body.draft === null
-              || !Array.isArray(body.draft.option_indices) || typeof body.draft.custom_text !== "string"
-              || body.draft.custom_text.length > 12_000
-              || body.draft.option_indices.some((index) => !Number.isInteger(index) || index < 0 || index >= openCodeForm.options.length)
-              || (!parsedPrompt.multi_select && body.draft.option_indices.length > 1)
-              || (parsedPrompt.custom_option_index === null && body.draft.custom_text !== "")) return badRequest("invalid_answer", "Invalid draft.");
-            const selected = body.draft.option_indices.map((index) => openCodeForm.options[index]!.value);
-            const custom = body.draft.custom_text;
-            draft.answers[openCodeForm.fieldKey] = parsedPrompt.multi_select ? [...selected, ...(custom ? [custom] : [])] : custom || selected[0] || "";
-          }
-          if (JSON.stringify(draft.answers).length > 65_536) return badRequest("invalid_answer", "The form answers are too large.");
-          draft.stepIndex = targetStep;
-          draft.updatedAt = openCodeState.now();
-          state.draft = draft;
-          state.updatedAt = draft.updatedAt;
-          state.revision++;
-          askingEnded(body.pane_id);
-          return jsonResponse({ ok: true });
-        }
-
-        let answerValue: string | string[];
-        if (body.custom_text !== undefined && body.option_indices === undefined) {
-          if (typeof body.custom_text !== "string") return badRequest("invalid_answer", "Custom text must be a string.");
-          const text = body.custom_text.trim();
-          if ((!text && !parsedPrompt.optional) || text.length > 12_000 || (text && parsedPrompt.custom_option_index === null)) return badRequest("invalid_answer", "This prompt does not accept a custom answer.");
-          answerValue = parsedPrompt.multi_select ? (text ? [text] : []) : text;
-        } else if (body.option_indices !== undefined) {
-          if (!Array.isArray(body.option_indices)) return badRequest("invalid_answer", "Option indices must be an array.");
-          if (!parsedPrompt.multi_select || (body.option_indices.length === 0 && !combined && !parsedPrompt.optional)) return badRequest("invalid_answer", "This prompt requires one or more selections.");
-          const choices = [...new Set(body.option_indices)];
-          if (choices.some((c) => !Number.isInteger(c) || c < 0 || c >= openCodeForm.options.length)) {
-            return badRequest("invalid_answer", "An option index is outside the displayed range.");
-          }
-          answerValue = choices.map((i) => openCodeForm.options[i]!.value);
-          if (body.custom_text !== undefined) {
-            if (typeof body.custom_text !== "string" || !body.custom_text.trim() || body.custom_text.length > 12_000 || parsedPrompt.custom_option_index === null) return badRequest("invalid_answer", "This prompt does not accept a custom answer.");
-            answerValue.push(body.custom_text.trim());
-          }
-        } else {
-          const index = body.option_index;
-          if (!Number.isInteger(index) || index! < 0 || index! >= openCodeForm.options.length || index === parsedPrompt.custom_option_index || parsedPrompt.multi_select) {
-            return badRequest("invalid_answer", "A valid option index is required.");
-          }
-          answerValue = openCodeForm.options[index!]!.value;
-        }
-
-        const draft = state.draft ? { ...state.draft, answers: { ...state.draft.answers } } : {
-          formId: openCodeForm.formId,
-          stepIndex: openCodeForm.stepIndex,
-          answers: {},
-          updatedAt: openCodeState.now(),
-        };
-        draft.answers[openCodeForm.fieldKey] = answerValue;
-        if (JSON.stringify(draft.answers).length > 65_536) return badRequest("invalid_answer", "The form answers are too large.");
-        draft.updatedAt = openCodeState.now();
-        state.updatedAt = draft.updatedAt;
-
-        const isLastStep = openCodeForm.stepIndex >= openCodeForm.totalSteps - 1;
-        if (!isLastStep) {
-          draft.stepIndex += 1;
-          state.draft = draft;
-          state.revision++;
-          askingEnded(body.pane_id);
-          return jsonResponse({ ok: true });
-        }
-
-        const config = (await openCodeService(options.openCodeStateDir, deadline, { onWindows: true }))?.config ?? null;
-        if (!config) {
-          return jsonResponse({ error: { code: "service_unavailable", message: "OpenCode service is not available." } }, 502);
-        }
-
-        if (!(await stillBound())) return promptChanged();
-        const replyResult = await replyOpenCodeForm(config, openCodeForm.sessionID, openCodeForm.formId, draft.answers, deadline);
-        if (replyResult.ok) {
-          deliveredNatively();
-          // Only clean up this asking: another form/session may already have replaced it.
-          if (openCodeState.entries.get(body.pane_id) === state && state.revision === openCodeForm.revision) {
-            state.draft = undefined;
-            state.form = null;
-            state.listed = null;
-            state.revision++;
-            formAnswered(body.pane_id);
-            if (askings.get(body.pane_id) === asking) askingEnded(body.pane_id);
-          }
-          return jsonResponse({ ok: true });
-        }
-        if (replyResult.status === 0) return jsonResponse({ error: { code: "reply_unconfirmed", message: "OpenCode may have received your answer, but its reply did not arrive. Check the question before sending again." } }, 504);
-        if (!current()) return promptChanged();
-        if (replyResult.status === 409) {
-          state.draft = undefined;
-          state.form = null;
-          state.listed = null;
-          state.revision++;
-          return jsonResponse({ error: { code: "prompt_changed", message: "The form has already been settled." } }, 409);
-        }
-        return jsonResponse({ error: { code: "reply_failed", message: `Failed to reply to OpenCode form (HTTP ${replyResult.status}).` } }, 502);
+      // a card its agent's own service or extension answers, with no key
+      if (turn && own?.answer) {
+        const answered = await own.answer(turn);
+        if (answered) return answered;
       }
 
       /**
@@ -2257,16 +2017,6 @@ async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer
             return shown?.agent === parsedPrompt.agent ? shown : null;
           },
         }));
-      }
-
-      if (parsedPrompt?.responder === "pi-ask-user" && parsedPrompt.piAskUser) {
-        const { response, answered } = await answerPiAskUser(body.pane_id, parsedPrompt, body, deadline);
-        if (response.ok) askingEnded(body.pane_id);
-        if (answered) {
-          deliveredNatively();
-          formAnswered(body.pane_id);
-        }
-        return response;
       }
 
       if (body.step_back === true || body.step_next === true || body.step_index !== undefined) {
@@ -2602,7 +2352,7 @@ async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer
                 : interaction !== undefined || responder === "pi-question" || responder === "pi-confirm" || responder.startsWith("fallback"));
             await written;
           } else {
-            const guarding = guardKey(body.pane_id, agent, look);
+            const guarding = guardKey(look);
             guarding.catch(() => undefined);
             const guarded = guardUntil === null ? await guarding.then(() => true)
               : await Promise.race([guarding.then(() => true), Bun.sleep(Math.max(0, guardUntil - Date.now())).then(() => false)]);
