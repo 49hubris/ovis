@@ -205,6 +205,9 @@ export class GhosttyTerminal {
   private readonly pace = new DrawPace();
   private written = false;
   private announceUntil = 0;
+  private nativeScrollWanted = false;
+  private nativeScrollOn = false;
+  private nativeScrollNeedsTop = false;
   private readonly cleanups: (() => void)[] = [];
 
   constructor(options: Partial<GhosttyTerminalOptions> & { cols?: number; rows?: number } = {}) {
@@ -240,6 +243,107 @@ export class GhosttyTerminal {
       applicationKeypadMode: modes?.appKeypad ?? false,
       sendFocusMode: modes?.focusReports ?? false,
     };
+  }
+
+  /** Fast single-WASM-call check for whether the alternate screen is active (avoids full ScreenRows allocation). */
+  get isAlternate(): boolean {
+    return this.vt?.alternate() ?? false;
+  }
+
+  /** Fast single-WASM-call check for mouse tracking mode (avoids querying all 17 DEC modes in hot touch paths). */
+  get mouseTrackingMode(): "none" | "x10" | "vt200" | "drag" | "any" {
+    return this.vt ? TRACKING_NAME[this.vt.mouseMode()] : "none";
+  }
+
+  /** True when the browser's native compositor scroller currently owns local-history vertical scrolling. */
+  get nativeScrollActive(): boolean {
+    return this.nativeScrollOn;
+  }
+
+  /** Requests browser-native touch scrolling when local history is scrollable (not alternate screen or mouse reporting). */
+  setNativeScroll(wanted: boolean): void {
+    this.nativeScrollWanted = wanted;
+    this.syncNativeScrollMode();
+  }
+
+  private canNativeScroll(): boolean {
+    return this.nativeScrollWanted && this.options.scrollback > 0 && this.vt !== null && this.renderer !== null
+      && !this.vt.alternate() && this.vt.mouseMode() === "none";
+  }
+
+  private syncNativeScrollMode(): void {
+    const next = this.canNativeScroll();
+    if (next === this.nativeScrollOn) return;
+    this.nativeScrollOn = next;
+    this.host?.toggleAttribute("data-native-scroll", next);
+    if (next) {
+      this.stopGlide();
+      this.nativeScrollNeedsTop = true;
+      this.renderer?.setNativeScroll(true, (fromBottom, subRow) => this.handleNativeScroll(fromBottom, subRow));
+    } else {
+      this.renderer?.setNativeScroll(false);
+    }
+    if (this.vt && this.renderer && this.dims && !this.syncOutputMode() && (typeof document === "undefined" || !document.hidden)) {
+      this.flushDraw();
+    } else {
+      this.schedule();
+    }
+  }
+
+  private makeRowSelection(
+    drawn: ReturnType<Selection["drawnSelection"]>,
+    viewportY: number,
+  ): (y: number) => readonly [number, number] | null {
+    return (y) => {
+      if (!drawn) return null;
+      const line = viewportY + y;
+      const { start, end, column } = drawn;
+      if (line < Math.min(start[1], end[1]) || line > Math.max(start[1], end[1])) return null;
+      const [from, to] = column
+        ? [Math.min(start[0], end[0]), Math.max(start[0], end[0])]
+        : [line === start[1] ? start[0] : 0, line === end[1] ? end[0] : this.cols];
+      return to > from ? [from, to] : null;
+    };
+  }
+
+  private handleNativeScroll(nextFromBottom: number, nextSub: number): void {
+    if (this.disposed || this.failed !== null || !this.vt || !this.nativeScrollOn) return;
+    const prevFromBottom = this.fromBottom;
+    const rowChanged = nextFromBottom !== prevFromBottom;
+    this.fromBottom = nextFromBottom;
+    this.subRow = nextSub;
+    let viewportY = 0;
+    try {
+      if (rowChanged) {
+        this.vt.scrollFromBottom(nextFromBottom);
+        const history = this.vt.history();
+        this.viewTop = nextFromBottom > 0 ? history.viewportTop : null;
+        const hidden = Math.max(0, history.scrollback - this.vt.scrollback);
+        viewportY = Math.max(0, history.viewportTop - hidden);
+      }
+      this.renderer?.syncNativeScroll(nextFromBottom === 0, nextSub, rowChanged);
+    } catch (error) { this.fail(error); return; }
+    if (rowChanged) {
+      if (prevFromBottom === 0 || nextFromBottom === 0) this.inputLayer?.cursorMoved();
+      this.linkifier?.refresh();
+      this.onScrollEmitter.fire(viewportY);
+      this.element?.dispatchEvent(new Event(GHOSTTY_VIEW_EVENT));
+    }
+    if (this.selection?.hasSelection()) {
+      const drawn = this.selection.drawnSelection();
+      if (drawn) {
+        if (!rowChanged) {
+          const history = this.vt.history();
+          const hidden = Math.max(0, history.scrollback - this.vt.scrollback);
+          viewportY = Math.max(0, history.viewportTop - hidden);
+        }
+        this.drawSelection(this.makeRowSelection(drawn, viewportY), true);
+      }
+      if (this.selectionLayer) {
+        const selTransform = this.drawnSelectionKey !== "" && this.subRow > 0 ? `translateY(${this.subRow}px)` : "";
+        if (this.selectionLayer.style.transform !== selTransform) this.selectionLayer.style.transform = selTransform;
+      }
+    }
   }
 
   get buffer(): { readonly active: GhosttyBuffer } {
@@ -364,8 +468,9 @@ export class GhosttyTerminal {
     // a wheel over history this terminal keeps scrolls its view by its pixels, a line the height of a row; the input
     // layer turns it into a report or arrow keys where the program reads the mouse or its screen keeps no history
     const onWheel = (event: WheelEvent): void => {
-      // a wheel that pans a grid wider than the screen (terminalWheel.ts) moves only that
-      if (this.disposed || wheelPansGrid(event) || this.options.scrollback === 0 || this.vt?.alternate() !== false || (this.vt?.mouseMode() ?? "none") !== "none") return;
+      // a wheel that pans a grid wider than the screen (terminalWheel.ts) moves only that;
+      // when native compositor scroll owns `.ghostty-text`, the browser scrolls `.ghostty-text` directly
+      if (this.disposed || this.nativeScrollOn || wheelPansGrid(event) || this.options.scrollback === 0 || this.vt?.alternate() !== false || (this.vt?.mouseMode() ?? "none") !== "none") return;
       const cellH = this.dims?.cell.height ?? 0;
       this.scrollPixels(event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * cellH : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? event.deltaY * cellH * this.rows : event.deltaY);
     };
@@ -417,6 +522,7 @@ export class GhosttyTerminal {
     }));
     vt.setScrollback(this.options.scrollback);
     this.fitEngine();
+    this.syncNativeScrollMode();
     this.pending = false;
     this.drainWrites();
   }
@@ -469,6 +575,8 @@ export class GhosttyTerminal {
     try { this.vt?.dispose(); } catch { /* a trapped engine is gone already */ }
     this.renderer = null;
     this.vt = null;
+    this.nativeScrollOn = false;
+    this.host?.removeAttribute("data-native-scroll");
     this.stream.reset();
     this.decoder = new TextDecoder();
     this.pictures.reset();
@@ -569,6 +677,7 @@ export class GhosttyTerminal {
     this.viewTop = vt && this.fromBottom > 0 ? vt.history().viewportTop : null;
     this.clearPicturesBetweenSequences();
     this.written = true;
+    this.syncNativeScrollMode();
     // the program's mouse and cursor modes may have changed: the input layer follows them now, as xterm's does
     this.inputLayer?.cursorMoved();
     this.onWriteParsedEmitter.fire();
@@ -607,6 +716,9 @@ export class GhosttyTerminal {
     this.subRow = 0;
     this.viewTop = null;
     try { this.vt?.reset(); } catch (error) { this.fail(error); }
+    this.renderer?.resetNative();
+    this.nativeScrollNeedsTop = true;
+    this.syncNativeScrollMode();
     this.schedule();
   }
 
@@ -689,6 +801,7 @@ export class GhosttyTerminal {
       case "scrollback":
         this.vt?.setScrollback(this.options.scrollback);
         this.clampView();
+        this.syncNativeScrollMode();
         this.schedule();
         break;
       case "disableStdin":
@@ -737,6 +850,13 @@ export class GhosttyTerminal {
   /** a view moved by whole rows (a key, a page, a find, the bottom) stands on a whole row */
   private moveView(rows: number): void {
     this.stopGlide();
+    if (this.nativeScrollOn) {
+      this.nativeScrollNeedsTop = true;
+      this.subRow = 0;
+      this.showRows(rows);
+      this.flushDraw();
+      return;
+    }
     if (this.subRow > 0) { this.subRow = 0; this.schedule(); }
     this.showRows(rows);
   }
@@ -885,6 +1005,20 @@ export class GhosttyTerminal {
     this.cancelFrame = () => clearTimeout(timer);
   }
 
+  private flushDraw(): void {
+    if (this.disposed || this.failed !== null || !this.vt || !this.renderer || !this.dims) return;
+    if (typeof document !== "undefined" && document.hidden) {
+      this.schedule(false);
+      return;
+    }
+    if (this.cancelFrame !== null) {
+      this.cancelFrame();
+      this.cancelFrame = null;
+      this.paced = false;
+    }
+    this.draw();
+  }
+
   private requestFrame(): void {
     this.cancelFrame = requestShownFrame(() => {
       this.cancelFrame = null;
@@ -906,26 +1040,51 @@ export class GhosttyTerminal {
     // a flood's frame is told what it cost once the browser laid it out, in the task after this frame
     if (this.pace.drawing(began)) setTimeout(() => { if (!this.disposed) this.pace.drawn(performance.now() - began); });
     try {
+      const hadOutput = this.written;
+      const drawn = this.selection?.drawnSelection() ?? null;
+      if (this.nativeScrollOn && !vt.alternate()) {
+        vt.scrollFromBottom(this.fromBottom);
+        const history = vt.history();
+        const hidden = Math.max(0, history.scrollback - vt.scrollback);
+        const baseY = Math.max(0, history.scrollback - hidden);
+        const viewportY = drawn ? Math.max(0, history.viewportTop - hidden) : 0;
+        const selected = this.makeRowSelection(drawn, viewportY);
+        const announce = hadOutput && performance.now() >= this.announceUntil;
+        const syncScrollTop = this.nativeScrollNeedsTop;
+        this.nativeScrollNeedsTop = false;
+        this.written = false;
+        const changed = renderer.drawNative(selected, this.fromBottom === 0, announce, {
+          baseY,
+          hidden,
+          fromBottom: this.fromBottom,
+          subRow: this.subRow,
+          hadOutput,
+          syncScrollTop,
+        });
+        renderer.shift(this.subRow);
+        this.drawSelection(selected, drawn !== null);
+        if (this.selectionLayer) {
+          const selTransform = this.drawnSelectionKey !== "" && this.subRow > 0 ? `translateY(${this.subRow}px)` : "";
+          if (this.selectionLayer.style.transform !== selTransform) this.selectionLayer.style.transform = selTransform;
+        }
+        if (changed) {
+          this.linkifier?.refresh();
+          if (hadOutput || this.fromBottom === 0) this.inputLayer?.cursorMoved();
+          this.host?.dispatchEvent(new Event(GHOSTTY_DREW_EVENT));
+        }
+        this.onRenderEmitter.fire({ start: 0, end: this.rows - 1 });
+        return;
+      }
       vt.scrollFromBottom(this.fromBottom);
       // the row over the first is read again only when the view moved a row or output came, not on every pixel
       let above: ReturnType<GhosttyVt["rowAbove"]> | undefined;
-      if (this.subRow > 0 && (this.written || this.edgeFor !== this.fromBottom)) {
+      if (this.subRow > 0 && (hadOutput || this.edgeFor !== this.fromBottom)) {
         above = vt.rowAbove(this.fromBottom);
         this.edgeFor = this.fromBottom;
       } else if (this.subRow === 0) this.edgeFor = null;
-      const drawn = this.selection?.drawnSelection() ?? null;
       const viewportY = drawn ? this.buffer.active.viewportY : 0;
-      const selected = (y: number): readonly [number, number] | null => {
-        if (!drawn) return null;
-        const line = viewportY + y;
-        const { start, end, column } = drawn;
-        if (line < Math.min(start[1], end[1]) || line > Math.max(start[1], end[1])) return null;
-        const [from, to] = column
-          ? [Math.min(start[0], end[0]), Math.max(start[0], end[0])]
-          : [line === start[1] ? start[0] : 0, line === end[1] ? end[0] : this.cols];
-        return to > from ? [from, to] : null;
-      };
-      const announce = this.written && performance.now() >= this.announceUntil;
+      const selected = this.makeRowSelection(drawn, viewportY);
+      const announce = hadOutput && performance.now() >= this.announceUntil;
       this.written = false;
       const changed = renderer.draw(selected, this.fromBottom === 0, announce);
       renderer.shift(this.subRow, above);
@@ -955,11 +1114,13 @@ export class GhosttyTerminal {
       return;
     }
     const spans: [number, number, number][] = [];
-    for (let y = 0; y < this.rows; y++) {
+    const startY = this.subRow > 0 ? -1 : 0;
+    for (let y = startY; y < this.rows; y++) {
       const columns = selected(y);
       if (columns) spans.push([y, columns[0], columns[1]]);
     }
-    const key = spans.length === 0 ? "" : `${cell.width}:${cell.height}:${spans.map((s) => `${s[0]},${s[1]},${s[2]}`).join(";")}`;
+    const partialKey = spans.length > 0 && spans[0]![0] === -1 ? `:${this.subRow}` : "";
+    const key = spans.length === 0 ? "" : `${cell.width}:${cell.height}${partialKey}:${spans.map((s) => `${s[0]},${s[1]},${s[2]}`).join(";")}`;
     if (key === this.drawnSelectionKey) return;
     this.drawnSelectionKey = key;
     if (spans.length === 0) {
@@ -969,7 +1130,9 @@ export class GhosttyTerminal {
     const colour = this.options.theme.selectionBackground ?? themeColors(this.options.theme).foreground;
     layer.replaceChildren(...spans.map(([y, from, to]) => {
       const box = document.createElement("div");
-      Object.assign(box.style, { position: "absolute", left: `${from * cell.width}px`, top: `${y * cell.height}px`, width: `${(to - from) * cell.width}px`, height: `${cell.height}px`, backgroundColor: colour });
+      const top = y === -1 ? -this.subRow : y * cell.height;
+      const height = y === -1 ? this.subRow : cell.height;
+      Object.assign(box.style, { position: "absolute", left: `${from * cell.width}px`, top: `${top}px`, width: `${(to - from) * cell.width}px`, height: `${height}px`, backgroundColor: colour });
       return box;
     }));
   }
@@ -1052,7 +1215,10 @@ export class GhosttyTerminal {
     this.pictures.reset();
     try { this.vt?.dispose(); } catch { /* a trapped module is gone already */ }
     this.vt = null;
-    if (this.host) delete this.host.dataset["renderer"];
+    if (this.host) {
+      delete this.host.dataset["renderer"];
+      this.host.removeAttribute("data-native-scroll");
+    }
     this.element?.remove();
     for (const emitter of [this.onDataEmitter, this.onBinaryEmitter, this.onKeyEmitter, this.onResizeEmitter, this.onRenderEmitter, this.onScrollEmitter, this.onWriteParsedEmitter, this.onSelectionChangeEmitter, this.onUserInputEmitter]) emitter.clear();
   }

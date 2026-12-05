@@ -917,4 +917,37 @@ describe("the scroll poll's pace while output flows", () => {
     const failing = await readsOver10s(async () => { throw new Error("offline"); });
     expect(failing).toBeGreaterThanOrEqual(10_000 / SCROLL_POLL_BUSY_MS / 2);
   });
+
+  it("does not wake the scroll poll on touch or wheel gestures when the server keeps no scroll position", async () => {
+    answer = async () => null;
+    const disposable = { dispose() {} };
+    const terminalElement = page.window.document.createElement("div");
+    Object.defineProperty(terminalElement, "getClientRects", { configurable: true, value: () => [new page.window.DOMRect(0, 0, 800, 600)] });
+    const terminal = {
+      cols: 80, rows: ROWS, element: terminalElement,
+      buffer: { active: { viewportY: 0, baseY: 0, getLine: () => undefined } },
+      onWriteParsed: (listener: () => void) => { output = listener; return disposable; },
+      onScroll: () => disposable, onRender: () => disposable, onResize: () => disposable,
+    } as unknown as GhosttyTerminal;
+    await page.render(createElement(TerminalViewportTools, {
+      viewportIntent: new ViewportIntentGate(), terminal, paneId: "w1:p1",
+      enabled: true, interactive: true, search: null, onError: () => {},
+    }));
+    // Let the initial mount read (and its initial refresh effect timer) return null so noScroll = true.
+    await act(async () => {
+      jest.advanceTimersByTime(0);
+      for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+    });
+    const afterInitial = reads;
+    // Dispatch repeated touchmove and wheel gestures over 900ms: none should wake the 250ms busy poll.
+    for (let i = 0; i < 9; i++) {
+      await act(async () => {
+        terminalElement.dispatchEvent(new page.window.Event("touchmove"));
+        terminalElement.dispatchEvent(new page.window.Event("wheel"));
+        jest.advanceTimersByTime(100);
+        for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+      });
+    }
+    expect(reads).toBe(afterInitial);
+  });
 });

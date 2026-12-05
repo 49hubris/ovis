@@ -318,6 +318,24 @@ await withDemoBrowser({ tempPrefix: "herdr-core-history-demo-", afterTransport: 
         await holdTouch(page);
         await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
         await page.waitForFunction(async () => await navigator.clipboard.readText() === "한", undefined, { timeout: 5000 });
+        // Stopped a fraction of a row above bottom, a long press still maps to the visually shifted row under the finger.
+        await page.evaluate(() => {
+          const scroller = document.querySelector<HTMLElement>(".pane-frame.is-current .ghostty-text")!;
+          const rowH = Number.parseFloat(getComputedStyle(scroller).getPropertyValue("--ghostty-ch")) || 17;
+          scroller.scrollTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight - Math.round(rowH * 0.65));
+          scroller.dispatchEvent(new Event("scroll"));
+        });
+        await settled(page);
+        await page.evaluate(() => navigator.clipboard.writeText("not fractional"));
+        const shiftedWide = await page.locator(".pane-frame.is-current .ghostty-row", { hasText: "HIST-299 한글ABC" }).evaluate((row) => {
+          const rect = row.getBoundingClientRect();
+          const width = Number.parseFloat(getComputedStyle(row).getPropertyValue("--ghostty-cw"));
+          return { x: rect.left + 10.5 * width, y: rect.top + rect.height / 2 };
+        });
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [shiftedWide] });
+        await holdTouch(page);
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        await page.waitForFunction(async () => await navigator.clipboard.readText() === "한", undefined, { timeout: 5000 });
         console.log("PASS a phone long press highlights terminal cells and copies exactly those cells on release");
       }
       assert.deepEqual(errors, [], `${kind}: no page errors`);

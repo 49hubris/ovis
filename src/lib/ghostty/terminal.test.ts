@@ -101,5 +101,14 @@ test("changing theme and clearing selection before the next draw still clears th
   term.options.theme = { background: "#222222", foreground: "#dddddd", selectionBackground: "#445566" };
   priv.drawSelection(() => null, true);
   expect(layer.children).toHaveLength(0);
+
+  // Fractional native scroll (`subRow > 0`) clips selection on the partially visible top row (`y = -1`).
+  (term as unknown as { subRow: number }).subRow = 10;
+  priv.drawSelection((y) => (y === -1 ? [1, 4] : y === 0 ? [0, 5] : null), true);
+  expect(layer.children).toHaveLength(2);
+  expect(layer.children[0]!.style["top"]).toBe("-10px");
+  expect(layer.children[0]!.style["height"]).toBe("10px");
+  expect(layer.children[1]!.style["top"]).toBe("0px");
+  expect(layer.children[1]!.style["height"]).toBe("16px");
   term.dispose();
 });
