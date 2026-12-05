@@ -102,14 +102,16 @@ bound=""
 if command -v timeout >/dev/null 2>&1; then bound=timeout
 elif command -v gtimeout >/dev/null 2>&1; then bound=gtimeout
 fi
+# A second argument "once" reads the first page only (a list without a filter would page through every run ever).
 api() {
-  local out errors left
+  local out errors left paginate=--paginate
+  if [[ "${2:-}" == once ]]; then paginate=""; fi
   errors=$(mktemp)
   for _ in 1 2 3; do
     left=$((API_BUDGET - SECONDS))
     if [ "$left" -le 0 ]; then break; fi
     if [ "$left" -gt 60 ]; then left=60; fi
-    if out=$(${bound:+$bound "$left"} gh api --paginate "$1" 2>"$errors"); then rm -f "$errors"; printf '%s\n' "$out"; return 0; fi
+    if out=$(${bound:+$bound "$left"} gh api ${paginate:+"$paginate"} "$1" 2>"$errors"); then rm -f "$errors"; printf '%s\n' "$out"; return 0; fi
     cat "$errors" >&2
     if grep -q 'HTTP 4[0-9][0-9]' "$errors"; then break; fi
   done
@@ -128,9 +130,15 @@ api() {
 # labels are queued.
 pool_jobs() {
   local ids id jobs counts wait live rust win fw fl iw il vw vl vq longest=0 running=0 rust_longest=0 winvm_taken=0 fast_wait=0 fast_live=0 integration_wait=0 integration_live=0 vm_wait=0 vm_live=0 vm_queued=0
-  ids=$(for status in in_progress queued; do
+  # The lists filtered by status can leave out a run that started a minute or two before (seen live: a merge queue run
+  # whose six VM jobs had run for 70 s was missing; github.com/orgs/community/discussions/53266), so the newest runs,
+  # unfiltered, are read too.
+  ids=$( { for status in in_progress queued; do
     api "repos/$REPOSITORY/actions/runs?status=$status&per_page=100" | jq '.workflow_runs[] | select(now - (.updated_at | fromdateiso8601) < 86400) | .id' || exit 1
-  done) || return 1
+  done
+  api "repos/$REPOSITORY/actions/runs?per_page=100" once | jq '.workflow_runs[] | select(.status == "in_progress" or .status == "queued")
+    | select(now - (.updated_at | fromdateiso8601) < 86400) | .id' || exit 1
+  } | sort -nu) || return 1
   for id in $ids; do
     jobs=$(api "repos/$REPOSITORY/actions/runs/$id/jobs?filter=latest&per_page=100") || return 1
     counts=$(jq -s -r -e --argjson pool "$pool_labels" --argjson live "$live_job" --arg rust "$rust_label" --argjson fast "$fast_prefer" --argjson integration "$integration_prefer" --argjson vm "$vm_labels" '# a missing time counts as now: no wait, and a running job that is live

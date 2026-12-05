@@ -22,15 +22,20 @@ afterAll(() => {
 const bin = tempDir();
 writeFileSync(join(bin, "gh"), `#!/bin/sh
 echo "$*" >> "$FAKE_GH/calls"
-[ "$1" = api ] && [ "$2" = --paginate ] || exit 1
-case "$3" in
-  */jobs*) id=\${3#*/runs/}; f=jobs-\${id%%/*} ;;
-  *status=in_progress*) f=in_progress ;;
-  *status=queued*) f=queued ;;
+[ "$1" = api ] || exit 1
+# the lists and jobs are paged through; the newest runs unfiltered are one page
+if [ "$2" = --paginate ]; then p=$3; else p=$2; fi
+case "$p" in
+  */jobs*) [ "$2" = --paginate ] || exit 1; id=\${p#*/runs/}; f=jobs-\${id%%/*} ;;
+  *status=in_progress*) [ "$2" = --paginate ] || exit 1; f=in_progress ;;
+  *status=queued*) [ "$2" = --paginate ] || exit 1; f=queued ;;
+  */actions/runs?per_page=*) [ "$2" != --paginate ] || exit 1; f=recent ;;
   *) exit 1 ;;
 esac
 if [ -f "$FAKE_GH/refuse-$f" ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
 if [ -f "$FAKE_GH/fail-$f" ]; then rm "$FAKE_GH/fail-$f"; cat "$FAKE_GH/$f.json"; echo "gh: Server Error (HTTP 502)" >&2; exit 1; fi
+# no newest-runs page written: GitHub's lists hold every live run
+if [ "$f" = recent ] && [ ! -f "$FAKE_GH/recent.json" ]; then echo '{"workflow_runs":[]}'; exit 0; fi
 cat "$FAKE_GH/$f.json"
 `);
 chmodSync(join(bin, "gh"), 0o755);
@@ -377,6 +382,23 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       expect(moved({ ...first, FAKE_GH: inFlight(5, 2) })).toEqual([ovis, ovis, ovis, "ubuntu-24.04"]);
       // a VM job running for more than an hour is a stale record, not a VM taken
       expect(moved({ ...first, FAKE_GH: actions({ in_progress: { 1: running(3, vmLabels, 2 * 86_400) } }) })).toEqual([vmLabels, ovis, ovis, vmLabels]);
+    });
+
+    it("counts a live run that the lists filtered by status leave out, from the newest runs unfiltered", () => {
+      // a merge queue run whose six VM jobs run, missing from status=in_progress (seen live) but in the newest runs
+      const lagging = actions({ in_progress: { 3: running(6, vmLabels) } });
+      writeFileSync(join(lagging, "recent.json"), readFileSync(join(lagging, "in_progress.json"), "utf8").replace(/"updated_at"/g, '"status":"in_progress","updated_at"'));
+      writeFileSync(join(lagging, "in_progress.json"), JSON.stringify({ workflow_runs: [] }));
+      // six counted: the browser jobs do not fit (twelve), herdr-core live contract does (seven)
+      expect(moved({ ...first, FAKE_GH: lagging })).toEqual([ovis, ovis, ovis, vmLabels]);
+      // a run in both is read once, and a finished run of the newest page is not read
+      const both = actions({ in_progress: { 3: running(1, vmLabels) } });
+      writeFileSync(join(both, "recent.json"), JSON.stringify({ workflow_runs: [{ id: 3, status: "in_progress", updated_at: ago(30) }, { id: 4, status: "completed", updated_at: ago(30) }] }));
+      expect(moved({ ...first, FAKE_GH: both })).toEqual([vmLabels, ovis, ovis, "ubuntu-24.04"]);
+      const calls = readFileSync(join(both, "calls"), "utf8");
+      expect(calls.match(/\/runs\/3\/jobs/g)).toHaveLength(1);
+      expect(calls).not.toContain("/runs/4/jobs");
+      expect(calls).toContain("api repos/ovis-sh/ovis/actions/runs?per_page=100\n");
     });
 
     it("leaves a busy pool's run on the pool's own rule when the VMs have no room, rather than queue it there", () => {
