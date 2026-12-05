@@ -995,7 +995,8 @@
   }
 
   .settings-row.is-wide > .settings-font-input,
-  .settings-row.is-wide > .settings-row-sentence {
+  .settings-row.is-wide > .settings-row-sentence,
+  .settings-row.is-wide > .settings-row-under {
     flex: 0 0 auto;
   }
 
