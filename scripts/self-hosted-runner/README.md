@@ -639,12 +639,13 @@ share the VM, the heavy run under `nice`.
   whenever they fit, busy pool or not, and herdr-core live contract too instead of GitHub-hosted. They fit while the VM
   jobs queued or running (started within the hour), with this run's six browser jobs and one herdr-core job, stay at
   seven or fewer: one run's browser jobs at a time, and of ten VMs two or three stay free for `dori heavy` (whose probe
-  skips a VM with a job and runs on the maintainer PC when none is free). A run that does not fit keeps the rule above,
-  so a busy pool no longer overflows to the VMs beyond that limit: its jobs wait for the pool, then go GitHub-hosted.
+  skips a VM with a job and runs on the maintainer PC when none is free). Browser jobs that do not fit, or find the VMs
+  not ready (the freshness and queue checks above), go GitHub-hosted and never to the pool, whose host is the
+  maintainer's PC; so a busy pool no longer overflows to the VMs beyond that limit.
   The limit is read once per run at Detect changes: two runs routed within seconds of each other can both see room and
   send twelve jobs; the extra ones wait for a VM. Lower `vm_max` in `scripts/ci-runner-route.sh` if that happens often.
-  The browser parts take about 300 s on a VM against 480 s on the P620 or hosted. The same freshness and queue checks
-  apply; a merge queue run counts as a pull request when `CI_QUEUE_SELF_HOSTED` is `true`. Fast checks and Integration
+  The browser parts take about 300 s on a VM against 480 s on the P620 or hosted. A merge queue run counts as a pull
+  request when `CI_QUEUE_SELF_HOSTED` is `true`. Fast checks and Integration
   tests stay on the pool (`CONFIG_UNIX_DIAG`, above; Integration tests take about 17 minutes on 4 vCPUs).
   `gh variable delete CI_VM_FIRST` returns to the rule above.
 - Routing everything: `gh variable set CI_LINUX_SELF_HOSTED_LABELS --body '["self-hosted","ovis-vm"]'` moves ci.yml's Linux jobs

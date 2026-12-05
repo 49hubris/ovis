@@ -60,10 +60,10 @@ vm_queue_limit=120
 # run's browser jobs (vm_run_jobs of them: ui-regression and five parts) go there whenever they fit under vm_max VM jobs
 # queued or running, busy pool or not, and herdr-core live contract (hc=) goes there instead of GitHub-hosted when one
 # more fits. vm_max leaves VMs free for the lanes' remote checks (dori heavy takes a VM whose runner has no job, and
-# runs on the maintainer PC when none has): ten VMs, one run's browser jobs, two or three left. A run whose browser jobs
-# do not fit sends them GitHub-hosted, never to the pool: they take as long there (about 480 s a part) and the pool's
-# host is the maintainer's PC, which keeps Fast checks and Integration tests. With the VMs not ready (no heartbeat, a
-# long queue, none running) the rule above holds.
+# runs on the maintainer PC when none has): ten VMs, one run's browser jobs, two or three left. Browser jobs that do not
+# go there (no room, or the VMs not ready: no heartbeat, a long queue, none running) go GitHub-hosted, never to the
+# pool: they take as long there (about 480 s a part), and the pool's host is the maintainer's PC, which keeps Fast
+# checks and Integration tests.
 vm_first=false
 if [[ "${VM_FIRST:-}" == true ]]; then vm_first=true; fi
 vm_run_jobs=6
@@ -233,17 +233,15 @@ route_pull_request() {
   # tests' Codex app server cases read: only the browser jobs go there (pool= keeps the others' route).
   local vm_ready=false browser_vm=false in_flight=$((vm_live + vm_queued))
   if [[ -z "$(vm_unready)" ]] && (( vm_wait <= vm_queue_limit )) && ! (( vm_live == 0 && vm_wait > offline_wait )); then vm_ready=true; fi
-  if [[ "$vm_first" == true && "$vm_ready" == true ]]; then
-    if (( in_flight + vm_run_jobs <= vm_max )); then
+  if [[ "$vm_first" == true ]]; then
+    if [[ "$vm_ready" == true ]] && (( in_flight + vm_run_jobs <= vm_max )); then
       browser_vm=true
       echo "Browser regression: self-hosted $vm_labels (CI_VM_FIRST: $in_flight VM jobs queued or running, at most $vm_max; VM runners' longest wait ${vm_wait}s)" >&2
     else
-      echo "Browser regression: ubuntu-24.04 (CI_VM_FIRST: $in_flight VM jobs queued or running, at most $vm_max)" >&2
+      echo "Browser regression: ubuntu-24.04 (CI_VM_FIRST: $in_flight VM jobs queued or running, at most $vm_max; VM runners ready: $vm_ready, longest wait ${vm_wait}s)" >&2
       echo "linux=$hosted"
       echo "pool=$pool"
     fi
-  elif [[ "$vm_first" == true ]]; then
-    echo "Browser regression: the pool's route (CI_VM_FIRST, but the VM runners are not ready)" >&2
   elif (( waited > vm_after || running >= vm_busy )) && [[ "$vm_ready" == true ]]; then
     browser_vm=true
     echo "Browser regression: self-hosted $vm_labels (the pool is busy: longest wait ${waited}s, $running running; VM runners' longest wait ${vm_wait}s, $vm_live running)" >&2
@@ -252,7 +250,7 @@ route_pull_request() {
     echo "linux=$vm_labels"
     echo "pool=$pool"
     in_flight=$((in_flight + vm_run_jobs))
-  elif ! [[ "$vm_first" == true && "$vm_ready" == true ]]; then
+  elif [[ "$vm_first" != true ]]; then
     echo "linux=$pool"
   fi
   if [[ "$vm_first" == true && "$vm_ready" == true ]] && (( in_flight + 1 <= vm_max )); then

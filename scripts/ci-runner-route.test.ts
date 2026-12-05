@@ -416,18 +416,18 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       for (const pool of [0, 6]) {
         expect(moved({ ...first, FAKE_GH: inFlight(7, 0, pool) })).toEqual(["ubuntu-24.04", ovis, ovis, "ubuntu-24.04"]);
       }
-      expect(route({ ...first, FAKE_GH: inFlight(7, 0) }).stderr).toContain("Browser regression: ubuntu-24.04 (CI_VM_FIRST: 7 VM jobs queued or running, at most 7)");
+      expect(route({ ...first, FAKE_GH: inFlight(7, 0) }).stderr).toContain("Browser regression: ubuntu-24.04 (CI_VM_FIRST: 7 VM jobs queued or running, at most 7;");
       const busy = actions({ in_progress: { 1: [...running(6), ...running(7, vmLabels)] }, queued: { 2: waiting(1, 300) } });
       expect(moved({ ...first, FAKE_GH: busy })).toEqual(["ubuntu-24.04", "ubuntu-24.04", "ubuntu-24.04", "ubuntu-24.04"]);
       expect(moved({ ...pr, FAKE_GH: busy })).toEqual([vmLabels, "ubuntu-24.04", "ubuntu-24.04", "ubuntu-24.04"]);
     });
 
-    it("sends nothing there while their heartbeat is not fresh, their queue is long or none of them runs", () => {
+    it("sends nothing there while their heartbeat is not fresh, their queue is long or none of them runs: the browser jobs go GitHub-hosted, not to the pool", () => {
       for (const env of [{ VM_SEEN: "" }, { VM_SEEN: String(now - 400) }, { VM_LABELS: "" }]) {
-        expect(moved({ ...first, ...env, FAKE_GH: actions({}) })).toEqual([ovis, ovis, ovis, "ubuntu-24.04"]);
+        expect(moved({ ...first, ...env, FAKE_GH: actions({}) })).toEqual(["ubuntu-24.04", ovis, ovis, "ubuntu-24.04"]);
       }
-      expect(moved({ ...first, FAKE_GH: actions({ in_progress: { 1: running(1, vmLabels) }, queued: { 2: waiting(1, 150, vmLabels) } }) })).toEqual([ovis, ovis, ovis, "ubuntu-24.04"]);
-      expect(moved({ ...first, FAKE_GH: actions({ queued: { 2: waiting(1, 90, vmLabels) } }) })).toEqual([ovis, ovis, ovis, "ubuntu-24.04"]);
+      expect(moved({ ...first, FAKE_GH: actions({ in_progress: { 1: running(1, vmLabels) }, queued: { 2: waiting(1, 150, vmLabels) } }) })).toEqual(["ubuntu-24.04", ovis, ovis, "ubuntu-24.04"]);
+      expect(moved({ ...first, FAKE_GH: actions({ queued: { 2: waiting(1, 90, vmLabels) } }) })).toEqual(["ubuntu-24.04", ovis, ovis, "ubuntu-24.04"]);
     });
 
     const states: [string, Parameters<typeof actions>[0]][] = [
