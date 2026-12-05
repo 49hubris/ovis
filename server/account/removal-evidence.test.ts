@@ -26,7 +26,7 @@ async function key(): Promise<string> {
 
 function store(dir: string): DeviceStore {
   const safety = SafetyLog.open(dir);
-  return new DeviceStore(dir, null, null, { safety, pc: PcAccountState.open(dir), removals: RemovalEvidence.open(dir, safety) });
+  return new DeviceStore(dir, null, null, { pc: PcAccountState.open(dir), removals: RemovalEvidence.open(dir, safety) });
 }
 
 const evidence = (dir: string) => JSON.parse(readFileSync(join(dir, REMOVAL_FILE), "utf8")) as {
@@ -107,27 +107,6 @@ describe("account removals and local Revokes kept apart (account-removed.json)",
     expect(rows(dir).some((row) => row.id === id)).toBe(false);
   });
 
-  test("T21: account removal blocks screen re-pair; an unrevoke never clears account evidence", async () => {
-    const dir = stateDir();
-    const devices = store(dir);
-    const k = await key();
-    devices.revoke(pairHere(devices, k));
-    const [revoke] = evidence(dir).revokes;
-    expect(revoke).toMatchObject({ key: k });
-    const signed = removal();
-    devices.removeAccountKey(k, ACCOUNT, signed);
-    const redeemed = devices.redeemCode(devices.startPairing().code, "code", k);
-    if (!redeemed.ok || revoke === undefined) throw new Error("Expected a reservation and a standing Revoke");
-    expect(devices.admitConfirmed({ codeId: redeemed.codeId, key: k, label: "Phone", source: "screen", unrevokes: [revoke.id] })).toBeNull();
-    expect(evidence(dir).unrevokes).toEqual([]);
-    expect(devices.hasKey(k)).toBe(false);
-    // The evidence operation itself ends only the local Revoke, even with both kinds of removal on disk.
-    expect(RemovalEvidence.open(dir, SafetyLog.open(dir)).unrevoke(k, "pc", Date.now())).toBe(1);
-    expect(evidence(dir).unrevokes).toEqual([expect.objectContaining({ revoke: revoke!.id })]);
-    expect(evidence(dir).markers[0]!.removals.map((r) => r.id)).toEqual([signed.id]);
-    expect(tombstones(dir)).toEqual([expect.objectContaining({ key: k, record_id: signed.id })]);
-  });
-
   test("T22: taking an account removal preserves a pre-existing local Revoke", async () => {
     const dir = stateDir();
     const devices = store(dir);
@@ -150,31 +129,6 @@ describe("account removals and local Revokes kept apart (account-removed.json)",
     const folded = store(dir);
     expect(folded.removedByAccount(k)).toBe(false);
     expect(folded.isTombstoned(k)).toBe(true);
-  });
-
-  test("T23: an account marker blocks fresh pairing but preserves an old unlinked row that knew it", async () => {
-    const dir = stateDir();
-    const devices = store(dir);
-    const member = await key();
-    devices.linkAccountKey(pairHere(devices, member), member, member, ACCOUNT);
-    const k = await key();
-    const id = pairHere(devices, k);
-    const unlinked = rows(dir).find((row) => row.id === id);
-    if (unlinked === undefined) throw new Error("Expected an unlinked row");
-    devices.linkAccountKey(id, k, k, ACCOUNT);
-    const signed = removal();
-    devices.removeAccountKey(k, ACCOUNT, signed);
-    expect(devices.pairRelay(devices.startPairing().code, "Phone", k)).toBeNull();
-    expect(devices.removedByAccount(k)).toBe(true);
-    // A registry from before G3 was tightened could already have an unlinked row recording this removal.
-    writeFileSync(join(dir, "devices.json"), JSON.stringify({
-      gate_closed_at: unlinked.created_at, devices: [...rows(dir), { ...unlinked, paired_over: [signed.id] }],
-    }), { mode: 0o600 });
-    const reopened = store(dir);
-    expect(rows(dir).find((row) => row.id === id)).toMatchObject({ paired_over: [signed.id] });
-    expect(rows(dir).find((row) => row.id === id)?.account).toBeUndefined();
-    expect(reopened.removeAccountKey(k, ACCOUNT, removal())).toBe(true);
-    expect(rows(dir).some((row) => row.id === id)).toBe(false);
   });
 
   test("T26: load rebuilds tombstones after importing pending local evidence", async () => {

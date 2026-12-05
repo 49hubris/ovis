@@ -29,7 +29,7 @@ async function key(): Promise<string> {
 
 function store(dir: string): DeviceStore {
   const safety = SafetyLog.open(dir);
-  return new DeviceStore(dir, null, null, { safety, pc: PcAccountState.open(dir), removals: RemovalEvidence.open(dir, safety) });
+  return new DeviceStore(dir, null, null, { pc: PcAccountState.open(dir), removals: RemovalEvidence.open(dir, safety) });
 }
 
 const rows = (dir: string): StoredDevice[] => {

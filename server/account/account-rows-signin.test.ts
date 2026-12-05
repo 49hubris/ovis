@@ -32,7 +32,7 @@ function pc(dir = mkdtempSync(join(tmpdir(), "s2-25-signin-")), admits?: (key: s
   const binding = PcAccountState.open(dir);
   const journal = DeviceJournal.open(dir, () => safety.ensureFile());
   const evidence = RemovalEvidence.open(dir, safety);
-  const devices = new DeviceStore(dir, null, null, { safety, pc: binding, removals: evidence, journal });
+  const devices = new DeviceStore(dir, null, null, { pc: binding, removals: evidence, journal });
   const clock = { now: Date.now() };
   const rows = new AccountDeviceStore(dir, SERVER, {
     evidence,

@@ -273,7 +273,7 @@ describe("the tailnet node list", () => {
     const dir = stateDir(`record-${how}`);
     const log = SafetyLog.open(dir);
     const journal = DeviceJournal.open(dir, () => log.ensureFile());
-    const store = new DeviceStore(dir, null, null, { safety: log, pc: PcAccountState.open(dir), removals: RemovalEvidence.open(dir, log), journal });
+    const store = new DeviceStore(dir, null, null, { pc: PcAccountState.open(dir), removals: RemovalEvidence.open(dir, log), journal });
     const nodes = new TailnetNodes(dir);
     store.attachTailnetNodes(nodes);
     const member = async () => {
@@ -301,7 +301,7 @@ describe("the tailnet node list", () => {
     const dir = stateDir("record-restart");
     const open = () => {
       const log = SafetyLog.open(dir);
-      const store = new DeviceStore(dir, null, null, { safety: log, pc: PcAccountState.open(dir), removals: RemovalEvidence.open(dir, log), journal: DeviceJournal.open(dir, () => log.ensureFile()) });
+      const store = new DeviceStore(dir, null, null, { pc: PcAccountState.open(dir), removals: RemovalEvidence.open(dir, log), journal: DeviceJournal.open(dir, () => log.ensureFile()) });
       const nodes = new TailnetNodes(dir);
       store.attachTailnetNodes(nodes);
       return { store, nodes };

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseSnapshotPage } from "../../shared/account-snapshot.ts";
-import { DeviceStore, readDeviceRegistry } from "../devices.ts";
+import { DeviceStore } from "../devices.ts";
 import { relayFixture } from "../relay/test-helpers.ts";
 import { DeviceJournal, JOURNAL_FILE, JOURNAL_MAX, OPEN_NOTICES_MAX } from "./device-journal.ts";
 import { PcAccountState } from "./pc-binding.ts";
@@ -31,7 +31,7 @@ async function key(): Promise<string> {
 function store(dir: string, journal?: DeviceJournal): DeviceStore {
   const safety = SafetyLog.open(dir);
   journal ??= DeviceJournal.open(dir, () => safety.ensureFile());
-  return new DeviceStore(dir, null, null, { safety, pc: PcAccountState.open(dir), removals: RemovalEvidence.open(dir, safety), journal });
+  return new DeviceStore(dir, null, null, { pc: PcAccountState.open(dir), removals: RemovalEvidence.open(dir, safety), journal });
 }
 
 const admit = (journal: DeviceJournal, row: string, no: number) =>
@@ -170,35 +170,6 @@ describe("the device journal (P10, P15)", () => {
     expect(reopened.replay(observer, () => true)).toMatchObject({ cut: 0, notices: [
       { id: kept.id, open: true }, { id: lost.id, open: false },
     ] });
-  });
-
-  test("G14: failed journal write admits nobody and a throwing listener skips nobody else", async () => {
-    const dir = stateDir();
-    const devices = store(dir);
-    const heard: string[] = [];
-    devices.onPaired(() => { throw new Error("a listener that fails"); });
-    devices.onPaired((event) => { heard.push(event.device_id); });
-    const first = devices.pairRelay(devices.startPairing().code, "Phone", await key())!;
-    expect(heard).toEqual([first.device.id]);
-    expect(DeviceJournal.open(dir).entries().map((entry) => [entry.kind, entry.row])).toEqual([["admit", first.device.id]]);
-
-    // the journal cannot be written: the pairing makes no row
-    rmSync(join(dir, JOURNAL_FILE));
-    mkdirSync(join(dir, JOURNAL_FILE));
-    const second = await key();
-    expect(() => devices.pairRelay(devices.startPairing().code, "Tablet", second)).toThrow();
-    const registry = readDeviceRegistry(join(dir, "devices.json"));
-    expect(registry.kind === "ok" && registry.devices.some((row) => row.relay_public_key === second)).toBe(false);
-    expect(heard).toHaveLength(1);
-  });
-
-  test("G14: with the flag on, a listener that throws a value with no message skips nobody either", async () => {
-    const devices = store(stateDir());
-    const heard: string[] = [];
-    devices.onPaired(() => { throw { toString() { throw new Error("no message"); } }; });
-    devices.onPaired((event) => { heard.push(event.device_id); });
-    const paired = devices.pairRelay(devices.startPairing().code, "Phone", await key())!;
-    expect(heard).toEqual([paired.device.id]);
   });
 
   test("with the flag off, a pairing listener that throws fails the pairing, as on main", async () => {

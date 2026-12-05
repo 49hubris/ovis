@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exportAccountKey, newRecordId } from "../../shared/account-records.ts";
@@ -21,7 +21,7 @@ async function key(): Promise<Key> {
 
 function open(dir: string) {
   const log = SafetyLog.open(dir);
-  return { log, devices: new DeviceStore(dir, null, null, { safety: log, pc: PcAccountState.open(dir), removals: RemovalEvidence.open(dir, log), journal: DeviceJournal.open(dir, () => log.ensureFile()) }) };
+  return { log, devices: new DeviceStore(dir, null, null, { pc: PcAccountState.open(dir), removals: RemovalEvidence.open(dir, log), journal: DeviceJournal.open(dir, () => log.ensureFile()) }) };
 }
 function pc() {
   const dir = mkdtempSync(join(tmpdir(), "ovis-recover-seams-"));
@@ -56,15 +56,6 @@ describe("ovis recover acts on this PC's own state (T70, T73, T69)", () => {
     expect(devices.isTombstoned(stranger.spki)).toBe(true);
     expect(journal(dir).some((entry) => entry.kind === "remove" && entry.how === "recover" && entry.key === stranger.spki)).toBe(true);
     expect(devices.removeKey({ target: "no-such-row", by: "local" })).toEqual({ refused: "unknown" });
-  });
-
-  test("T70: while this PC's log cannot be read, a removal refuses and changes nothing", async () => {
-    const { dir, devices } = pc();
-    const kept = await member(devices);
-    writeFileSync(join(dir, "account-log.json"), "not json", { mode: 0o600 });
-    const reopened = open(dir).devices;
-    expect(reopened.removeKey({ target: kept.spki, by: "local" })).toEqual({ refused: "log_unreadable" });
-    expect(reopened.has(kept.id)).toBe(true);
   });
 
   test("T69: a lift at the PC needs this PC's account and a block this log holds", () => {

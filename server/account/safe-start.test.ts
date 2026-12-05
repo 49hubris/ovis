@@ -34,7 +34,7 @@ async function key(): Promise<Key> {
 
 function store(dir: string): DeviceStore {
   const log = SafetyLog.open(dir);
-  return new DeviceStore(dir, null, null, { safety: log, pc: PcAccountState.open(dir), removals: RemovalEvidence.open(dir, log), journal: DeviceJournal.open(dir, () => log.ensureFile()) });
+  return new DeviceStore(dir, null, null, { pc: PcAccountState.open(dir), removals: RemovalEvidence.open(dir, log), journal: DeviceJournal.open(dir, () => log.ensureFile()) });
 }
 
 async function member(devices: DeviceStore): Promise<Key & { id: string }> {
@@ -149,22 +149,6 @@ describe("a safe PC state before any listener (T41, T48)", () => {
   });
 
 
-  test("P24, T46: a removal the journal holds but devices.json never got ends at the next start, before anything is served", async () => {
-    const dir = stateDir();
-    const devices = store(dir);
-    const row = await member(devices);
-    const kept = readFileSync(join(dir, "devices.json"));
-    // the lock's drop is journalled, then the stop comes before devices.json is written
-    devices.endUnlockedRows();
-    writeFileSync(join(dir, "devices.json"), kept, { mode: 0o600 });
-    const reopened = store(dir);
-    expect(reopened.has(row.id)).toBe(false);
-    expect(rowIds(dir)).not.toContain(row.id);
-    // nothing written by the finisher is journalled twice
-    const journal = JSON.parse(readFileSync(join(dir, "device-journal.json"), "utf8")) as { entries: { kind: string; row: string | null }[] };
-    expect(journal.entries.filter((entry) => entry.kind === "remove" && entry.row === row.id)).toHaveLength(1);
-  });
-
   test("P24, T46: with the start blocked, a row the journal removed is refused at relay sign-in though it is still in devices.json", async () => {
     const dir = stateDir();
     const first = relayFixture(false, { stateDir: dir, accountOpensAll: true });
@@ -185,20 +169,6 @@ describe("a safe PC state before any listener (T41, T48)", () => {
     expect(await link.auth(device).then(() => "in", () => "refused")).toBe("refused");
   });
 
-
-  test("T46, S2-18 B2: a lock whose removals never ran ends its rows at the next open, journalled, and they stay out after an unlock", async () => {
-    const dir = stateDir();
-    const devices = store(dir);
-    const row = await member(devices);
-    const lock = SafetyLog.open(dir).appendLock({ account: ACCOUNT });
-    // the stop: the lock is on disk, its removals are not
-    const reopened = store(dir);
-    expect(reopened.has(row.id)).toBe(false);
-    expect(rowIds(dir)).not.toContain(row.id);
-    expect(reopened.pendingLockRemovals()).toEqual([]);
-    SafetyLog.open(dir).appendUnlock(lock.id, { account: ACCOUNT });
-    expect(store(dir).has(row.id)).toBe(false);
-  });
 
 
 

@@ -21,7 +21,7 @@ function dir(): string {
 function store(at: string, opensAll = true): DeviceStore {
   if (!opensAll) return new DeviceStore(at);
   const log = SafetyLog.open(at);
-  return new DeviceStore(at, null, null, { safety: log, pc: PcAccountState.open(at), removals: RemovalEvidence.open(at, log), journal: DeviceJournal.open(at, () => log.ensureFile()) });
+  return new DeviceStore(at, null, null, { pc: PcAccountState.open(at), removals: RemovalEvidence.open(at, log), journal: DeviceJournal.open(at, () => log.ensureFile()) });
 }
 async function key(): Promise<string> {
   const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
@@ -95,45 +95,6 @@ describe("a code redeemed now, its key admitted on the PC's screen later (S2-13 
     const { code } = devices.startPairing();
     expect(devices.redeemCode(code, "code", named)).toMatchObject({ ok: false });
     expect(devices.pairRelay(code, "Phone", named)).not.toBeNull();
-  });
-
-  test("P23: screen confirmation respects a local Revoke, a lock, and strict mode", async () => {
-    const at = dir();
-    const devices = store(at);
-    const internals = devices as unknown as { safety: SafetyLog; evidence: RemovalEvidence };
-    const revoked = await key();
-    const revokedRow = devices.pairRelay(devices.startPairing().code, "Gone", revoked)!.device.id;
-    devices.revoke(revokedRow);
-    // (d) a key under a standing Revoke stays out unless the confirm names that Revoke
-    const again = devices.startPairing();
-    const { codeId: id2 } = devices.redeemCode(again.code, "code", revoked) as { codeId: string };
-    expect(devices.admitConfirmed({ codeId: id2, key: revoked, label: "Back", source: "screen" })).toBeNull();
-    const revokeId = internals.evidence.standingRevokes(revoked)[0]!.id;
-    expect(devices.admitConfirmed({ codeId: id2, key: revoked, label: "Back", source: "screen", unrevokes: [revokeId] })).not.toBeNull();
-    // (e) a locked PC still admits a key confirmed on its own screen, with origin pc; (f) never one from ovis recover
-    internals.safety.append({ record: { v: 1, id: "1".repeat(32), kind: "lock", account: "acct_1", target: null, signer: "pc", signed_at: new Date().toISOString(), signature: "" }, got: "pc" });
-    const fourth = devices.startPairing();
-    const viaRecover = await key();
-    const { codeId: id4 } = devices.redeemCode(fourth.code, "code", viaRecover) as { codeId: string };
-    expect(devices.admitConfirmed({ codeId: id4, key: viaRecover, label: "Recovered", source: "recover" })).toBeNull();
-    devices.releaseRedemption(id4, viaRecover);
-    const third = devices.startPairing();
-    const onScreen = await key();
-    const { codeId: id3 } = devices.redeemCode(third.code, "code", onScreen) as { codeId: string };
-    const admitted = devices.admitConfirmed({ codeId: id3, key: onScreen, label: "Screen", source: "screen" });
-    expect(admitted).not.toBeNull();
-    const rows = JSON.parse(readFileSync(join(at, "devices.json"), "utf8")) as { devices: { id: string; origin?: { from: string } }[] };
-    expect(rows.devices.find((row) => row.id === admitted!.id)?.origin?.from).toBe("pc");
-    expect(devices.admits(await key(), { codeId: id3, key: onScreen, source: "screen" })).toBe(false);
-    expect(devices.admits(onScreen, { codeId: id3, key: onScreen, source: "screen" })).toBe(false);
-    // (g) a PC that fails closed admits nobody, a screen confirm included
-    const fifth = devices.startPairing();
-    const late = await key();
-    const { codeId: id5 } = devices.redeemCode(fifth.code, "code", late) as { codeId: string };
-    rmSync(join(at, "account-log.json"));
-    mkdirSync(join(at, "account-log.json"));
-    internals.safety.append({ record: { v: 1, id: "2".repeat(32), kind: "unlock", account: "acct_1", target: "1".repeat(32), signer: "pc", signed_at: new Date().toISOString(), signature: "" }, got: "pc" });
-    expect(devices.admitConfirmed({ codeId: id5, key: late, label: "Late", source: "screen" })).toBeNull();
   });
 
   test("P13: a screen confirm naming a local Revoke ends it; a relay-started code never does", async () => {
@@ -211,32 +172,6 @@ describe("a code redeemed now, its key admitted on the PC's screen later (S2-13 
     expect(devices.linkAccountKey(prior.device.id, other, other, "acct_1", "", true)).toBeNull();
     expect(devices.linkAccountKey(waiting.id, named, named, "acct_1", "", true)).toMatchObject({ id: waiting.id, role: "drive" });
     expect(devices.accountPairingState(pairing.id)).toMatchObject({ state: "ended", ended: { why: "joined" }, joined: { device_id: waiting.id } });
-  });
-
-  test("P11: a first link keeping the screen-confirmed key passes a lock and its named Revoke", async () => {
-    const at = dir();
-    const devices = store(at);
-    const named = await key();
-    const earlier = devices.pairRelay(devices.startPairing().code, "Phone", named);
-    if (earlier === null) throw new Error("Initial pairing failed");
-    devices.revoke(earlier.device.id);
-    const log = SafetyLog.open(at);
-    const [revoke] = RemovalEvidence.open(at, log).standingRevokes(named);
-    if (revoke === undefined) throw new Error("Expected retained Revoke evidence");
-    log.append({ record: { v: 1, id: "1".repeat(32), kind: "lock", account: "acct_1", target: null, signer: "pc", signed_at: new Date().toISOString(), signature: "" }, got: "pc" });
-    const locked = store(at);
-    expect(locked.admits(named)).toBe(false);
-    const { code } = locked.startAccountPairing("acct_1");
-    const redeemed = locked.redeemCode(code, "qr", named);
-    if (!redeemed.ok) throw new Error("Key did not reserve the code");
-    const confirm = { codeId: redeemed.codeId, key: named, label: "Phone", source: "screen" } as const;
-    expect(locked.admitConfirmed(confirm)).toBeNull();
-    const waiting = locked.admitConfirmed({ ...confirm, unrevokes: [revoke.id] });
-    if (waiting === null) throw new Error("Screen confirmation did not create a waiting row");
-
-    expect(locked.linkAccountKey(waiting.id, named, await key(), "acct_1", "", true)).toBeNull();
-    expect(locked.linkAccountKey(waiting.id, named, named, "acct_1", "", true)).toMatchObject({ id: waiting.id, role: "drive" });
-    expect(locked.isTombstoned(named)).toBe(false);
   });
 
   test("P24: a first link keeping the recovered key journals the recovery actor", async () => {
@@ -377,35 +312,4 @@ describe("a code redeemed now, its key admitted on the PC's screen later (S2-13 
     } finally { setSystemTime(); }
   });
 
-  test("T26: first use of a first-pair cookie is stamped after prior Revoke evidence", async () => {
-    const at = dir();
-    const relayKey = await key();
-    const ahead = Date.parse("2026-10-01T00:00:05.000Z");
-    try {
-      setSystemTime(ahead);
-      const earlier = store(at);
-      const relay = earlier.pairRelay(earlier.startPairing().code, "Phone", relayKey);
-      if (relay === null) throw new Error("Initial relay pairing failed");
-      earlier.revoke(relay.device.id);
-      const revoke = RemovalEvidence.open(at, SafetyLog.open(at)).standingRevokes(relayKey)[0];
-      if (revoke === undefined) throw new Error("Expected retained Revoke evidence");
-      // Start with a fresh registry, retaining the Revoke of the relay row made while the clock was ahead.
-      rmSync(join(at, "devices.json"));
-      setSystemTime(ahead - 5_000);
-      const devices = store(at);
-      expect(devices.gated).toBe(false);
-      const cookie = devices.pair(devices.startPairing().code, "Laptop", "drive");
-      if (cookie === null) throw new Error("First cookie pairing failed");
-      expect(devices.gated).toBe(false);
-      expect(devices.list(null)).toHaveLength(0);
-
-      expect(devices.match(cookie.token)).toEqual(cookie.device);
-      expect(devices.gated).toBe(true);
-      const row = devices.list(null).find((listed) => listed.id === cookie.device.id);
-      if (row === undefined) throw new Error("First use did not save the cookie row");
-      expect(Date.parse(row.created_at)).toBeGreaterThan(Date.parse(revoke.at));
-    } finally {
-      setSystemTime();
-    }
-  });
 });

@@ -30,7 +30,7 @@ function pc(dir = mkdtempSync(join(tmpdir(), "s2-24-ports-")), serverId = SERVER
   const safetyLog = SafetyLog.open(dir);
   const pcAccount = PcAccountState.open(dir);
   const journal = DeviceJournal.open(dir, () => safetyLog.ensureFile());
-  const devices = new DeviceStore(dir, null, null, { safety: safetyLog, pc: pcAccount, removals: RemovalEvidence.open(dir, safetyLog), journal });
+  const devices = new DeviceStore(dir, null, null, { pc: pcAccount, removals: RemovalEvidence.open(dir, safetyLog), journal });
   const rows = new AccountDeviceStore(dir, serverId, {
     now: Date.now, admitOrigin: listOrigins(), heldByDevicesJson: () => false, admits: () => true,
     journal: () => {}, closeSessions: () => {},
