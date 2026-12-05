@@ -7,11 +7,21 @@ import { isAccountKeyEncoding, isIsoTime } from "../../shared/account-records.ts
 import { pairedAfterRemoval, parseTombstones, readDeviceRegistry, type AccountTombstone } from "../devices.ts";
 import { isJsonObject } from "../http.ts";
 import { privateStateRefusal, writePrivateState } from "../private-state.ts";
-import { isRowDrop, type RowDrop } from "./row-drop-evidence.ts";
 
 const RETIRED = ["account-log.json", "account-log-overflowed.json", "account-order.json", "account-held.json",
   "account-enrolling.json", "account-removed.json", "device-journal.json", "account-handed-lifts.json", "account-approval.json", "restamp.json", "restamp-rollback.json",
   "restamp-participant.json", "restamp-folder-id.json", "restamp-done.json", "restamp-refused.json"];
+
+/** A row drop an older release recorded in `account-removed.json`: the admission of the row it ended, and why. */
+interface RowDrop { readonly row: string; readonly admit_no: number; readonly how: "remove" | "block" | "revoke" | "revoke_all"; readonly journalled?: number }
+
+function isRowDrop(value: unknown): value is RowDrop {
+  return typeof value === "object" && value !== null &&
+    "row" in value && typeof value.row === "string" &&
+    "admit_no" in value && typeof value.admit_no === "number" && Number.isSafeInteger(value.admit_no) && value.admit_no > 0 &&
+    "how" in value && (value.how === "remove" || value.how === "block" || value.how === "revoke" || value.how === "revoke_all") &&
+    (!("journalled" in value) || (typeof value.journalled === "number" && Number.isSafeInteger(value.journalled) && value.journalled > 0));
+}
 
 /** Removals an older release kept per marker of `account-removed.json`, before it cut the rest off. */
 const MARKER_REMOVALS_MAX = 8;

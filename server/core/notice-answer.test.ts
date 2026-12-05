@@ -4,9 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exportAccountKey, newRecordId, signSafetyRecord } from "../../shared/account-records.ts";
 import type { ServerMessage } from "../../shared/protocol.ts";
-import { DeviceJournal } from "../account/device-journal.ts";
 import { PcAccountState } from "../account/pc-binding.ts";
-import { SafetyLog } from "../account/safety-log.ts";
 import { DeviceStore } from "../devices.ts";
 import { relayConnection, relayFixture } from "../relay/test-helpers.ts";
 import { connectionData, type Client } from "./connections.ts";
@@ -25,8 +23,7 @@ interface Key { keys: CryptoKeyPair; spki: string }
 function pc() {
   const dir = mkdtempSync(join(tmpdir(), "ovis-notice-answer-"));
   dirs.push(dir);
-  const log = SafetyLog.open(dir);
-  const devices = new DeviceStore(dir, null, null, { pc: PcAccountState.open(dir), journal: DeviceJournal.open(dir, () => log.ensureFile()) });
+  const devices = new DeviceStore(dir, null, null, { pc: PcAccountState.open(dir) });
   return { dir, devices };
 }
 
@@ -48,7 +45,6 @@ function noticeSocket(devices: DeviceStore, deviceId: string) {
     end() {}, holdPending() {}, attachments: new Map(), clientSnapshot: async () => { throw new Error("Snapshot not used"); },
     herdrLifetime: () => undefined, browserSnapshot: (snapshot) => snapshot, countVisit() {}, drainOutput() {}, frames: {} as never,
     accountEnabled: true,
-    notices: { replay: (id) => devices.noticeReplay(id), seen: (id, seq) => devices.noticeSeen(id, seq) },
   });
   const replies: ServerMessage[] = [];
   const client: Client = {

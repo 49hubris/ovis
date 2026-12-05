@@ -4,7 +4,7 @@
  *
  * A node is named by its Tailscale StableNodeID (`tailscale whois`), which survives a key rotation; its hostname is
  * shown only. A paired row records the nodes its own credential arrives from (DeviceStore.noteTailnetNode); removing
- * the row blocks them, in the same step and journalled (DeviceStore.keepOutTailnetNodes). The removal dialog also
+ * the row blocks them, in the same step (DeviceStore.keepOutTailnetNodes). The removal dialog also
  * offers the nodes of the owner's login seen lately, for a phone that only ever came in by its login. Revoke all
  * blocks every node seen so far. The list is private, durable and merged with a sibling state folder like a
  * tombstone: per node the later change (a block, or the Allow that ended it) stands.
@@ -313,7 +313,7 @@ export class TailnetNodes {
 export interface TailnetNodeRows {
   noteTailnetNode(rowId: string, nodeId: string): void;
   tailnetRowsOf(nodeId: string): string[];
-  keepOutTailnetNodes(nodes: readonly { readonly id: string; readonly hostname?: string }[], row?: string | null): string[];
+  keepOutTailnetNodes(nodes: readonly { readonly id: string; readonly hostname?: string }[]): string[];
   allowTailnetNode(id: string): void;
 }
 

@@ -5,9 +5,7 @@ import { join } from "node:path";
 import { exportAccountKey } from "../../shared/account-records.ts";
 import { DeviceStore, PairingRateLimitedError } from "../devices.ts";
 import { relayFixture, TestClock } from "../relay/test-helpers.ts";
-import { DeviceJournal } from "./device-journal.ts";
 import { PcAccountState } from "./pc-binding.ts";
-import { SafetyLog } from "./safety-log.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -19,8 +17,7 @@ function dir(): string {
 }
 function store(at: string, opensAll = true): DeviceStore {
   if (!opensAll) return new DeviceStore(at);
-  const log = SafetyLog.open(at);
-  return new DeviceStore(at, null, null, { pc: PcAccountState.open(at), journal: DeviceJournal.open(at, () => log.ensureFile()) });
+  return new DeviceStore(at, null, null, { pc: PcAccountState.open(at) });
 }
 async function key(): Promise<string> {
   const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
@@ -155,20 +152,6 @@ describe("a code redeemed now, its key admitted on the PC's screen later (S2-13 
     expect(devices.accountPairingState(pairing.id)).toMatchObject({ state: "ended", ended: { why: "joined" }, joined: { device_id: waiting.id } });
   });
 
-  test("P24: a first link keeping the recovered key journals the recovery actor", async () => {
-    const at = dir();
-    const devices = store(at);
-    const named = await key();
-    const { code } = devices.startAccountPairing("acct_1");
-    const redeemed = devices.redeemCode(code, "qr", named);
-    if (!redeemed.ok) throw new Error("Recovered key did not reserve the code");
-    const waiting = devices.admitConfirmed({ codeId: redeemed.codeId, key: named, label: "Phone", source: "recover", by: "alice" });
-    if (waiting === null) throw new Error("Recovery did not create a waiting row");
-
-    expect(devices.linkAccountKey(waiting.id, named, named, "acct_1", "", true)).toMatchObject({ id: waiting.id });
-    expect(DeviceJournal.open(at).entries()).toContainEqual(expect.objectContaining({ kind: "admit", row: waiting.id, how: "recover", by: "alice" }));
-  });
-
   test("T13: a first link can retry after its admission counter write fails", async () => {
     const at = dir();
     const devices = store(at);
@@ -250,16 +233,6 @@ describe("a code redeemed now, its key admitted on the PC's screen later (S2-13 
     const cancelled = devices.endPairing({ id });
     expect(devices.accountPairingState(id)).toMatchObject({ state: "ended", ended: { why: "cancelled" } });
     expect(cancelled).toBe(true);
-  });
-
-  test("P24, T70: a key admitted by ovis recover is journalled as a recovery, by the OS user who ran it", async () => {
-    const at = dir();
-    const devices = store(at);
-    const k = await key();
-    const { codeId } = devices.redeemCode(devices.startPairing().code, "code", k) as { codeId: string };
-    devices.admitConfirmed({ codeId, key: k, label: "Phone", source: "recover", by: "alice" });
-    const entries = (JSON.parse(readFileSync(join(at, "device-journal.json"), "utf8")) as { entries: { kind: string; how: string; by: string | null }[] }).entries;
-    expect(entries.filter((entry) => entry.kind === "admit")).toEqual([expect.objectContaining({ how: "recover", by: "alice" })]);
   });
 
   test("P13, T26: a key confirmed on the screen while the clock ran ahead, then revoked after it stepped back, stays out after a stop", async () => {

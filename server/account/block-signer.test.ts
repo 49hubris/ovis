@@ -5,12 +5,10 @@ import { join } from "node:path";
 import { exportAccountKey, newRecordId, signAccountRecord } from "../../shared/account-records.ts";
 import { DeviceStore } from "../devices.ts";
 import { loadRelayIdentity } from "../relay/identity.ts";
-import { DeviceJournal } from "./device-journal.ts";
 import { AccountHolds } from "./holds.ts";
 import { AccountMailbox } from "./mailbox.ts";
 import { PcAccountState } from "./pc-binding.ts";
 import { applyAccountRecords } from "./records.ts";
-import { SafetyLog } from "./safety-log.ts";
 
 const ACCOUNT = "acct_1";
 const SERVER = "0123456789abcdef0123456789abcdef";
@@ -26,8 +24,7 @@ async function key(): Promise<Key> {
 }
 
 function open(dir: string) {
-  const log = SafetyLog.open(dir);
-  return { log, devices: new DeviceStore(dir, null, null, { pc: PcAccountState.open(dir), journal: DeviceJournal.open(dir, () => log.ensureFile()) }) };
+  return { devices: new DeviceStore(dir, null, null, { pc: PcAccountState.open(dir) }) };
 }
 function pc() {
   const dir = mkdtempSync(join(tmpdir(), "ovis-block-signer-"));

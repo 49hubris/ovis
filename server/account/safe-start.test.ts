@@ -6,9 +6,7 @@ import { exportAccountKey } from "../../shared/account-records.ts";
 import { DeviceStore, readDeviceRegistry } from "../devices.ts";
 import { relayConnection, relayDevice, relayFixture } from "../relay/test-helpers.ts";
 import { loadRelayIdentity, savedServerId } from "../relay/identity.ts";
-import { DeviceJournal } from "./device-journal.ts";
 import { PcAccountState } from "./pc-binding.ts";
-import { SafetyLog } from "./safety-log.ts";
 
 const ACCOUNT = "acct_1";
 const SERVER_ID = "0123456789abcdef0123456789abcdef";
@@ -32,8 +30,7 @@ async function key(): Promise<Key> {
 }
 
 function store(dir: string): DeviceStore {
-  const log = SafetyLog.open(dir);
-  return new DeviceStore(dir, null, null, { pc: PcAccountState.open(dir), journal: DeviceJournal.open(dir, () => log.ensureFile()) });
+  return new DeviceStore(dir, null, null, { pc: PcAccountState.open(dir) });
 }
 
 async function member(devices: DeviceStore): Promise<Key & { id: string }> {
@@ -154,9 +151,9 @@ describe("a safe PC state before any listener (T41, T48)", () => {
     const device = await relayDevice(first);
     const kept = readFileSync(join(dir, "devices.json"));
     first.app.stop();
-    // A previous release persisted the local removal before its registry replacement.
-    DeviceJournal.open(dir).append({ kind: "remove", how: "revoke", row: device.id, key: device.publicKey,
-      account: null, no: null, label: "Phone", by: null });
+    // A previous release persisted the local removal in its device journal before its registry replacement.
+    writeFileSync(join(dir, "device-journal.json"), JSON.stringify({ v: 1, next_seq: 2, entries: [{ seq: 1, id: "1".repeat(32), at: new Date().toISOString(),
+      kind: "remove", how: "revoke", row: device.id, key: device.publicKey, account: null, no: null, label: "Phone", by: null }], seen: {}, open: [], trimmed: 0 }), { mode: 0o600 });
     writeFileSync(join(dir, "devices.json"), kept, { mode: 0o600 });
     // a sibling whose registry will not parse: the start is blocked and the finisher cannot write
     const sibling = stateDir();

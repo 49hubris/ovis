@@ -7,13 +7,14 @@ import { privateStateFs, writePrivateState } from "../private-state.ts";
 import { bounded, relayConnection, relayFixture } from "../relay/test-helpers.ts";
 import { ACCOUNT_DEVICES_FILE } from "./account-devices.ts";
 import { keyOf } from "./account-devices.test-helpers.ts";
-import { JOURNAL_FILE } from "./device-journal.ts";
 import { ACCOUNT, createListedPc } from "./listed-pc.test-helpers.ts";
 import { applyAccountRecords } from "./records.ts";
 import { askRecovery } from "./recovery.ts";
 
 /** Where an older release kept its removal evidence (legacy-state.ts reads it once). */
 const REMOVAL_FILE = "account-removed.json";
+/** Where an older release kept its device journal. */
+const JOURNAL_FILE = "device-journal.json";
 
 const closes: (() => void)[] = [];
 afterEach(() => { for (const close of closes.splice(0)) close(); });

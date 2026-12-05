@@ -9,9 +9,7 @@ import { accountDeviceId, signAccountRecord } from "../../shared/account-records
 import { ACCOUNT_DEVICES_FILE } from "./account-devices.ts";
 import { readFileSync } from "node:fs";
 import { AccountDeviceStore } from "./account-devices.ts";
-import { DeviceJournal } from "./device-journal.ts";
 import { PcAccountState } from "./pc-binding.ts";
-import { SafetyLog } from "./safety-log.ts";
 
 const ACCOUNT = "acct_1";
 const SERVER = "0123456789abcdef0123456789abcdef";
@@ -24,13 +22,11 @@ async function key(): Promise<Key> {
   return { keys, spki: await exportAccountKey(keys.publicKey) };
 }
 
-/** A PC in ACCOUNT with its real log, binding and journal, and the account rows attached to its device store. */
+/** A PC in ACCOUNT with its real binding, and the account rows attached to its device store. */
 function pc(dir = mkdtempSync(join(tmpdir(), "s2-25-signin-")), admits?: (key: string, account: string) => boolean) {
   if (!dirs.includes(dir)) dirs.push(dir);
-  const safety = SafetyLog.open(dir);
   const binding = PcAccountState.open(dir);
-  const journal = DeviceJournal.open(dir, () => safety.ensureFile());
-  const devices = new DeviceStore(dir, null, null, { pc: binding, journal });
+  const devices = new DeviceStore(dir, null, null, { pc: binding });
   const clock = { now: Date.now() };
   const rows = new AccountDeviceStore(dir, SERVER, {
     closeSessions: (id) => { devices.closeAccountSessions(id); },
@@ -40,7 +36,7 @@ function pc(dir = mkdtempSync(join(tmpdir(), "s2-25-signin-")), admits?: (key: s
     admitOrigin: (at) => binding.admit("remote", "list", null, at),
   });
   devices.attachAccountRows(rows);
-  return { devices, rows, clock, dir, journal, binding };
+  return { devices, rows, clock, dir, binding };
 }
 
 async function member(devices: DeviceStore): Promise<Key & { id: string }> {
