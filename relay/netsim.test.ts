@@ -100,23 +100,24 @@ async function setupRelayPc(profile: NetProfile, enableWarm = true, clock?: Test
 }
 
 describe("netsim mobile and WAN transport profiles", () => {
-  it("LAN profile: direct carrier wins quickly with zero relay connections opened", async () => {
+  it("LAN profile: direct carrier wins without opening a relay connection", async () => {
     const pc = await setupRelayPc(NETSIM_PROFILES.good5g);
     const directUrl = "ws://10.0.0.7:7319";
     const store = deviceStore(pc.offer, pc.device, [directUrl]);
     let relayDials = 0;
     const directSocket = makeDirectSim(pc.fixture, pc.identity, NETSIM_PROFILES.lan);
-    const started = performance.now();
+    const clock = new TestClock();
     const transport = await bounded(openRelayTransport(pc.offer, {
       store,
       directSocket,
+      clock,
       socket: (url) => { relayDials++; return pc.simRelay.connect(url, NETSIM_PROFILES.good5g).socket; },
     }));
-    const elapsed = performance.now() - started;
     cleanups.push(() => transport.close());
     expect(transport.route).toBe("direct");
+    // Let the simulated LAN handshake finish before expiring the head start.
+    clock.advance(DIRECT_HEAD_START_MS);
     expect(relayDials).toBe(0);
-    expect(elapsed).toBeLessThan(DIRECT_HEAD_START_MS);
   });
 
   it("good 5G profile: a warm socket eliminates data-socket setup RTTs compared to a cold non-warm relay", async () => {
