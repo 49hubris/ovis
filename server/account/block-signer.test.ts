@@ -10,7 +10,6 @@ import { AccountHolds } from "./holds.ts";
 import { AccountMailbox } from "./mailbox.ts";
 import { PcAccountState } from "./pc-binding.ts";
 import { applyAccountRecords } from "./records.ts";
-import { RemovalEvidence } from "./removal-evidence.ts";
 import { SafetyLog } from "./safety-log.ts";
 
 const ACCOUNT = "acct_1";
@@ -28,7 +27,7 @@ async function key(): Promise<Key> {
 
 function open(dir: string) {
   const log = SafetyLog.open(dir);
-  return { log, devices: new DeviceStore(dir, null, null, { pc: PcAccountState.open(dir), removals: RemovalEvidence.open(dir, log), journal: DeviceJournal.open(dir, () => log.ensureFile()) }) };
+  return { log, devices: new DeviceStore(dir, null, null, { pc: PcAccountState.open(dir), journal: DeviceJournal.open(dir, () => log.ensureFile()) }) };
 }
 function pc() {
   const dir = mkdtempSync(join(tmpdir(), "ovis-block-signer-"));

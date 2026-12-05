@@ -8,7 +8,6 @@ import { relayConnection, relayDevice, relayFixture } from "../relay/test-helper
 import { loadRelayIdentity, savedServerId } from "../relay/identity.ts";
 import { DeviceJournal } from "./device-journal.ts";
 import { PcAccountState } from "./pc-binding.ts";
-import { RemovalEvidence } from "./removal-evidence.ts";
 import { SafetyLog } from "./safety-log.ts";
 
 const ACCOUNT = "acct_1";
@@ -34,7 +33,7 @@ async function key(): Promise<Key> {
 
 function store(dir: string): DeviceStore {
   const log = SafetyLog.open(dir);
-  return new DeviceStore(dir, null, null, { pc: PcAccountState.open(dir), removals: RemovalEvidence.open(dir, log), journal: DeviceJournal.open(dir, () => log.ensureFile()) });
+  return new DeviceStore(dir, null, null, { pc: PcAccountState.open(dir), journal: DeviceJournal.open(dir, () => log.ensureFile()) });
 }
 
 async function member(devices: DeviceStore): Promise<Key & { id: string }> {

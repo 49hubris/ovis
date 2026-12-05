@@ -6,7 +6,6 @@ import { exportAccountKey, newRecordId, signSafetyRecord } from "../../shared/ac
 import type { ServerMessage } from "../../shared/protocol.ts";
 import { DeviceJournal } from "../account/device-journal.ts";
 import { PcAccountState } from "../account/pc-binding.ts";
-import { RemovalEvidence } from "../account/removal-evidence.ts";
 import { SafetyLog } from "../account/safety-log.ts";
 import { DeviceStore } from "../devices.ts";
 import { relayConnection, relayFixture } from "../relay/test-helpers.ts";
@@ -27,7 +26,7 @@ function pc() {
   const dir = mkdtempSync(join(tmpdir(), "ovis-notice-answer-"));
   dirs.push(dir);
   const log = SafetyLog.open(dir);
-  const devices = new DeviceStore(dir, null, null, { pc: PcAccountState.open(dir), removals: RemovalEvidence.open(dir, log), journal: DeviceJournal.open(dir, () => log.ensureFile()) });
+  const devices = new DeviceStore(dir, null, null, { pc: PcAccountState.open(dir), journal: DeviceJournal.open(dir, () => log.ensureFile()) });
   return { dir, devices };
 }
 

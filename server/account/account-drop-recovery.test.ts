@@ -11,7 +11,9 @@ import { JOURNAL_FILE } from "./device-journal.ts";
 import { ACCOUNT, createListedPc } from "./listed-pc.test-helpers.ts";
 import { applyAccountRecords } from "./records.ts";
 import { askRecovery } from "./recovery.ts";
-import { REMOVAL_FILE, RemovalEvidence } from "./removal-evidence.ts";
+
+/** Where an older release kept its removal evidence (legacy-state.ts reads it once). */
+const REMOVAL_FILE = "account-removed.json";
 
 const closes: (() => void)[] = [];
 afterEach(() => { for (const close of closes.splice(0)) close(); });
@@ -220,7 +222,7 @@ test.each(["identity reset", "local Revoke"] as const)("P8/T41/P10: pending Revo
   try { expect(() => devices.revokeAll()).toThrow("replacement failed"); } finally { fault.mockRestore(); }
   expect(existsSync(join(dir, "revoke-all.json"))).toBe(true);
   expect(rows(dir).map(row => row.id)).toEqual([device.id]);
-  expect(RemovalEvidence.open(dir, null).standingRevokes(device.publicKey)).toEqual([]);
+  expect(existsSync(join(dir, REMOVAL_FILE))).toBe(false);
   if (action === "identity reset") await relay.resetIdentity();
   else devices.revoke(device.id);
   fixture.app.stop();

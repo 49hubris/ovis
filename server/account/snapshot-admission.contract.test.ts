@@ -6,7 +6,7 @@ import { ACCOUNT_LISTING_ERRORS, ACCOUNT_OPENS_ALL_FEATURE } from "../../shared/
 import { writePrivateState } from "../private-state.ts";
 import { bounded, relayConnection, relayFixture, TestClock } from "../relay/test-helpers.ts";
 import { SafetyLog } from "./safety-log.ts";
-import { localRevokeId, RemovalEvidence } from "./removal-evidence.ts";
+import { localRevokeId } from "./legacy-state.ts";
 import { migrateAccountState } from "./legacy-state.ts";
 import { LISTING_CONFIRMED_MS } from "./mailbox.ts";
 import { ask } from "./pairing.test-helpers.ts";
@@ -104,7 +104,7 @@ test("a legacy strict-mode lock, signed block, hold and account tombstone cannot
       expect(safety.append({ record: block, got: "handed", asof: { signer_no: 1, target_no: 2, after: 2, joined: 2, signer_removed: false } })).toMatchObject({ outcome: "applied" });
       expect(safety.appendLock({ account: ACCOUNT })).toMatchObject({ outcome: "applied" });
       expect(safety.inForce.locked).toBe(true);
-      RemovalEvidence.open(fixture.stateDir, safety).ensureFile();
+      writePrivateState(join(fixture.stateDir, "account-removed.json"), { v: 1, markers: [], revokes: [], unrevokes: [] });
     } finally { safety.close(); }
     writePrivateState(join(fixture.stateDir, "account-held.json"), { keys: [device.publicKey], full: false });
     writePrivateState(join(fixture.stateDir, "account-tombstones.json"), { v: 1, tombstones: [{

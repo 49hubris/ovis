@@ -7,7 +7,6 @@ import { DeviceStore, PairingRateLimitedError } from "../devices.ts";
 import { relayFixture, TestClock } from "../relay/test-helpers.ts";
 import { DeviceJournal } from "./device-journal.ts";
 import { PcAccountState } from "./pc-binding.ts";
-import { RemovalEvidence } from "./removal-evidence.ts";
 import { SafetyLog } from "./safety-log.ts";
 
 const dirs: string[] = [];
@@ -21,7 +20,7 @@ function dir(): string {
 function store(at: string, opensAll = true): DeviceStore {
   if (!opensAll) return new DeviceStore(at);
   const log = SafetyLog.open(at);
-  return new DeviceStore(at, null, null, { pc: PcAccountState.open(at), removals: RemovalEvidence.open(at, log), journal: DeviceJournal.open(at, () => log.ensureFile()) });
+  return new DeviceStore(at, null, null, { pc: PcAccountState.open(at), journal: DeviceJournal.open(at, () => log.ensureFile()) });
 }
 async function key(): Promise<string> {
   const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
@@ -95,24 +94,6 @@ describe("a code redeemed now, its key admitted on the PC's screen later (S2-13 
     const { code } = devices.startPairing();
     expect(devices.redeemCode(code, "code", named)).toMatchObject({ ok: false });
     expect(devices.pairRelay(code, "Phone", named)).not.toBeNull();
-  });
-
-  test("P13: a screen confirm naming a local Revoke ends it; a relay-started code never does", async () => {
-    const devices = store(dir());
-    const internals = devices as unknown as { evidence: RemovalEvidence };
-    const gone = await key();
-    const row = devices.pairRelay(devices.startPairing().code, "Phone", gone)!.device.id;
-    devices.revoke(row);
-    // (a) a code started through the relay re-admits nobody, and the Revoke stands
-    const remote = devices.startPairing(Date.now(), { remote: true, startedBy: null, memberRequired: false, by: null });
-    expect(devices.pairRelay(remote.code, "Again", gone)).toBeNull();
-    expect(internals.evidence.standingRevokes(gone)).toHaveLength(1);
-    // (b) a key confirm on this PC's screen that names the Revoke admits it, and writes the unrevoke
-    const local = devices.startPairing();
-    const { codeId } = devices.redeemCode(local.code, "code", gone) as { codeId: string };
-    const revokeId = internals.evidence.standingRevokes(gone)[0]!.id;
-    expect(devices.admitConfirmed({ codeId, key: gone, label: "Back", source: "screen", unrevokes: [revokeId] })).not.toBeNull();
-    expect(internals.evidence.standingRevokes(gone)).toEqual([]);
   });
 
   test("T71: a code takes five reservations at once, a sixth key is refused, and a release frees its place", async () => {
@@ -294,21 +275,6 @@ describe("a code redeemed now, its key admitted on the PC's screen later (S2-13 
       devices.revoke(id);
       writeFileSync(join(at, "devices.json"), kept, { mode: 0o600 });
       expect(store(at).has(id)).toBe(false);
-    } finally { setSystemTime(); }
-  });
-
-  test("T26: a cookie paired after the gate closes is stamped after every row the store holds", async () => {
-    const at = dir();
-    try {
-      setSystemTime(new Date("2026-10-01T00:00:05.000Z"));
-      const devices = store(at);
-      const relay = devices.pairRelay(devices.startPairing().code, "Phone", await key())!.device.id;
-      setSystemTime(new Date("2026-10-01T00:00:00.000Z"));
-      const cookie = devices.pair(devices.startPairing().code, "Laptop", "drive")!;
-      devices.match(cookie.token);
-      const rows = (JSON.parse(readFileSync(join(at, "devices.json"), "utf8")) as { devices: { id: string; created_at: string }[] }).devices;
-      const created = (id: string) => Date.parse(rows.find((row) => row.id === id)!.created_at);
-      expect(created(cookie.device.id)).toBeGreaterThan(created(relay));
     } finally { setSystemTime(); }
   });
 

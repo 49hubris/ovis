@@ -16,9 +16,7 @@ import { join } from "node:path";
 import { compareAdmission, isRowOrigin, legacyOrigin, type RowOrigin } from "./account/admission-order.ts";
 import { type AccountBinding, type AccountClear, type ClearReason, PcAccountState } from "./account/pc-binding.ts";
 import { isAccountId } from "../shared/pc-invite.ts";
-import { blockMade, type RemovalEvidence } from "./account/removal-evidence.ts";
-import { rowDrop } from "./account/row-drop-evidence.ts";
-import { saveLocalRevokes } from "./account/legacy-state.ts";
+import { blockMade, saveLocalRevokes } from "./account/legacy-state.ts";
 import { RevokeAllIntent } from "./account/revoke-all-intent.ts";
 import { endedJournalRows, type DeviceJournal, type JournalEntry, type JournalInput } from "./account/device-journal.ts";
 import type { AccessAnswer, AccountRow, AccountRowSource, ListCommit } from "./account/account-devices.ts";
@@ -514,17 +512,6 @@ interface WaitingRows {
   readonly turnedAway: AccountPairingTurnedAway[];
 }
 
-/**
- * Whether the row is a pairing of its current key made on this PC (a code, or a comparison approved here): not a
- * row an account record or a remote approval made (`added_by`), and not one a `link` moved onto the key from the
- * key it was paired with, which never paired this key here. A link that kept the paired key changes nothing.
- */
-export function repairEvidenceRows(rows: readonly StoredDevice[], latest: number) {
-  return rows.map(row => ({ relay_public_key: row.relay_public_key, created_at: row.created_at,
-    pairedHere: pairedHere(row) && !row.imported && !row.invalid_origin && row.untrusted_created_at !== row.created_at
-      && isIsoTime(row.created_at) && Date.parse(row.created_at) <= latest }));
-}
-
 function unnumberedPairing(row: StoredDevice, entries: readonly JournalEntry[]): boolean {
   return row.origin === undefined && !row.imported && !row.invalid_origin && row.held === undefined
     && row.carried_notice === undefined && row.paired_over === undefined && isIsoTime(row.created_at)
@@ -535,6 +522,11 @@ export function futureLegacyPairing(row: StoredDevice, entries: readonly Journal
   return !row.imported && (row.origin?.from === "legacy" || unnumberedPairing(row, entries)) && isIsoTime(row.created_at) && Date.parse(row.created_at) > now + DAY_MS;
 }
 
+/**
+ * Whether the row is a pairing of its current key made on this PC (a code, or a comparison approved here): not a
+ * row an account record or a remote approval made (`added_by`), and not one a `link` moved onto the key from the
+ * key it was paired with, which never paired this key here. A link that kept the paired key changes nothing.
+ */
 function pairedHere(device: StoredDevice): boolean {
   return device.added_by === undefined && device.link_moved_key !== true;
 }
@@ -632,12 +624,8 @@ export class DeviceStore {
    */
   private joinedRows: AccountRowSource | null = null;
   private readonly pc: PcAccountState | null;
-  private readonly evidence: RemovalEvidence | null;
-  private readonly accountHeld: ((key: string) => boolean) | undefined;
   private readonly foreignSibling: boolean;
   private readonly siblingLegacyCredential?: (row: StoredDevice) => boolean;
-  /** every tombstone of this folder and its sibling as read before any coalescing merge (T48): each is evidence */
-  private readonly carried: readonly AccountTombstone[];
   private readonly journal: DeviceJournal | null;
   private readonly noticeListeners = new Set<(entry: JournalEntry) => void>();
   private readonly listedChanges = new Set<() => void>();
@@ -649,21 +637,15 @@ export class DeviceStore {
   private readonly revokeAllIntent: RevokeAllIntent | null;
   /** A restored file is not part of this process's view until the next open. */
   private waitingForListedRestore = false;
-  private futureProblem: string | null = null;
-  constructor(stateDir: string, blocked: string | null = null, accountBlocked: string | null = null, account: { pc?: PcAccountState | null; removals?: RemovalEvidence | null; journal?: DeviceJournal | null; carried?: readonly AccountTombstone[]; joinedRows?: AccountRowSource | ((devices: DeviceStore) => AccountRowSource | null) | null; held?: (key: string) => boolean; foreignSibling?: boolean; siblingLegacyCredential?: (row: StoredDevice) => boolean } = {}) {
+  constructor(stateDir: string, blocked: string | null = null, accountBlocked: string | null = null, account: { pc?: PcAccountState | null; journal?: DeviceJournal | null; joinedRows?: AccountRowSource | ((devices: DeviceStore) => AccountRowSource | null) | null; foreignSibling?: boolean; siblingLegacyCredential?: (row: StoredDevice) => boolean } = {}) {
     this.joinedRows = typeof account.joinedRows === "function" ? account.joinedRows(this) : account.joinedRows ?? null;
     this.pc = account.pc ?? null;
     // a clear from before the add-at-the-PC rule is dated now, before anything this run admits
     this.pc?.addAtPcSince();
     this.stateDirPath = stateDir;
     this.revokeAllPath = join(stateDir, "revoke-all.json");
-    this.evidence = account.removals ?? null;
-    this.accountHeld = account.held;
     this.foreignSibling = account.foreignSibling === true;
     this.siblingLegacyCredential = account.siblingLegacyCredential;
-    // removal evidence this PC wrote once and that is gone now is damage, never a fresh start (S19)
-    if (this.evidence !== null && this.pc?.evidenceWritten() === true) this.evidence.missingAfterWritten();
-    this.carried = account.carried ?? [];
     this.journal = account.journal ?? null;
     this.path = join(stateDir, "devices.json");
     this.tombstonePath = join(stateDir, "account-tombstones.json");
@@ -672,8 +654,6 @@ export class DeviceStore {
     const pendingRead = readTombstones(this.pendingTombstonePath);
     const pending = pendingRead ?? [];
     if (accountBlocked !== null) this.accountProblem = accountBlocked;
-    // a pending tombstone file that cannot be read holds Revokes nobody can tell: kept, and the PC refuses (S19)
-    if (pendingRead === null && this.evidence !== null) this.accountProblem = `Cannot read ${this.pendingTombstonePath}: account records are refused until it is restored or fixed.`;
     if (tombstones === null) {
       this.accountProblem = `Cannot read ${this.tombstonePath}: account records are refused until it is restored or fixed.`;
       this.tombstones = pending;
@@ -693,9 +673,8 @@ export class DeviceStore {
       console.error(this.error);
     }
     // a Revoke all that stopped half way is finished before anything is served, whatever else could not be read (P8, T41)
-    this.revokeAllIntent = this.evidence || (this.pc && this.joinedRows) ? new RevokeAllIntent(stateDir, this.revokeAllRows()) : null;
-    if (this.evidence) this.journal?.checkRowReceipts(this.evidence.rowDrops);
-    if (this.journal?.strict || this.evidence?.strict) return;
+    this.revokeAllIntent = this.pc && this.joinedRows ? new RevokeAllIntent(stateDir, this.revokeAllRows()) : null;
+    if (this.journal?.strict) return;
     // an account registry that will not read is not empty: every intent stays and nothing is written until it reads
     if (this.joinedRows?.blocked()) return;
     if (this.error === null) {
@@ -707,52 +686,21 @@ export class DeviceStore {
         this.gateClosedAt ??= new Date().toISOString();
       }
     }
-    // a strict order changes nothing else on disk, not even a repair: its damage stays visible (S29)
-    // a damaged pending file beside a readable tombstone file: the Revokes the readable one holds are evidence at once,
-    // and neither file is touched until the damaged one is repaired (T26, S19)
     const now = Date.now();
     // A future legacy creation time cannot make an old credential an approver or put its Revoke ahead of another.
     // Mark that credential only: its local sign-in and unrelated snapshot admissions remain available.
     if (this.error === null && this.accountProblem === null && this.pc && this.pc.strict === null) this.quarantineLegacyClock(now);
-    if (this.error === null && this.evidence !== null && this.evidence.strict === null && this.pc?.strict == null) {
-      if (pendingRead === null && tombstones !== null) this.evidence.importDenials([...this.carried, ...tombstones]);
-    }
-    // Malformed legacy tombstones are damaged evidence. Valid Step 1 dates retain the denial
-    // without making its wall clock authoritative for Step 2 (S19, P13).
-    if (this.evidence !== null) {
-      const invalidRevoke = [...this.carried, ...this.tombstones]
-        .find(t => t.record_id === "local" && !isIsoTime(t.removed_at));
-      const ahead = invalidRevoke?.removed_at ?? this.ownTimes().find(t => !isIsoTime(t) || Date.parse(t) > now + DAY_MS);
-      if (ahead !== undefined) this.futureProblem = `A time this PC wrote lies in the future (${ahead}): account records are refused until it is repaired.`;
-    }
-    if (this.error === null && this.accountProblem === null && this.futureProblem === null && this.pc?.strict == null && !this.revokeAllIntent?.strict) {
-      if (this.evidence !== null) {
-        const evidence = this.evidence;
-        evidence.recover(() => {
-          this.finishJournalledRemovals();
-          this.takeInEvidence([...tombstones ?? [], ...pending]);
-          this.joinedRows?.pruneDenied(evidence);
-        });
-        if (evidence.strict !== null) return;
-      } else {
-        if (pending.length) {
-          this.writeTombstones(this.tombstones);
-          rmSync(this.pendingTombstonePath, { force: true });
-        }
-        this.finishInterruptedWrites();
+    if (this.error === null && this.accountProblem === null && this.pc?.strict == null && !this.revokeAllIntent?.strict) {
+      if (pending.length) {
+        this.writeTombstones(this.tombstones);
+        rmSync(this.pendingTombstonePath, { force: true });
       }
+      this.finishInterruptedWrites();
     }
     // the one-time legacy pass asks only whether the registry could be read: nothing is admitted before it (T50)
     if (this.error === null) this.migrate();
-    // evidence on disk at start counts as written, also for a PC that wrote it before this mark existed (S19)
-    if (this.error === null && this.evidence?.onDisk === true && this.evidence.strict === null) this.pc?.noteEvidenceWritten();
   }
 
-  /**
-   * At load (T26, P13): every tombstone of both files, the pending one's included, is taken in as evidence before
-   * anything is coalesced; the tombstone file is written again from the evidence; the pending file goes; and every row
-   * the evidence covers goes. Nothing of it is told to anyone: no session is open yet.
-   */
   /**
    * Whether the last journal entry naming row `id` removed it (P24): read at open from the journal on disk, and
    * followed from there, so a row admitted again since (journalAdmission) is no longer one.
@@ -766,56 +714,17 @@ export class DeviceStore {
   private journalEndedRows: Set<string> | null = null;
 
   /**
-   * The journal is the truth (P24): a removal is journalled before devices.json is written, so a stop between the two
-   * leaves a row whose last journal entry ends it. Every such row ends here, at open and before anything is served,
-   * whatever kind of removal it was; nothing is journalled again. The one finisher of journalled removals.
-   */
-  private finishJournalledRemovals(): void {
-    if (this.journal === null || this.journal.strict !== null) return;
-    const kept = this.devices.filter((d) => !this.journalEnded(d.id));
-    if (kept.length === this.devices.length) return;
-    const gate = this.gateClosedAt ?? this.devices[0]?.created_at ?? new Date().toISOString();
-    this.save(kept, gate);
-    this.devices = kept;
-    this.gateClosedAt = gate;
-  }
-
-  private takeInEvidence(found: readonly AccountTombstone[]): void {
-    // evidence that cannot be trusted is never written over, and nothing is taken in while the safety log cannot be
-    // read: a removal would record no forgettings it outranks, and an old forget redelivered later would end it (S19, T61)
-    if (this.evidence!.strict !== null) return;
-    this.evidence!.takeIn([...this.carried, ...found], repairEvidenceRows(this.devices, Date.now() + DAY_MS), Date.now());
-    // the tombstone file is written from the evidence before the pending file goes, so nothing pending is lost (T26)
-    this.writeTombstones(this.evidence!.tombstones());
-    rmSync(this.pendingTombstonePath, { force: true });
-    const kept = this.devices.filter((d) => !this.coveredByEvidence(d));
-    if (kept.length !== this.devices.length) {
-      // a deny recovered at start raises the generation, as the live path does (P8, T41)
-      this.pc?.raiseGen();
-      const gate = this.gateClosedAt ?? this.devices[0]?.created_at ?? null;
-      this.save(kept, gate);
-      this.devices = kept;
-      this.gateClosedAt = gate;
-    }
-  }
-
-  /**
    * The store's one sequence of times (T26, P13): never before `now`, and always after every time this store has
    * ordered (a row's making, a Revoke, an unrevoke, a tombstone), so what is made after something is always later.
    */
-  /**
-   * Whether time `a` is after (or with `orSame`, not before) time `b`. With the flag on both are parsed, as every time
-   * met isIsoTime at open; with it off, main's own string order, whatever the files hold.
-   */
+  /** Whether time `a` is after (or with `orSame`, not before) time `b`, in main's own string order, whatever the files hold. */
   private later(a: string, b: string, orSame = false): boolean {
-    if (this.evidence === null) return orSame ? a >= b : a > b;
-    return orSame ? Date.parse(a) >= Date.parse(b) : Date.parse(a) > Date.parse(b);
+    return orSame ? a >= b : a > b;
   }
 
   /** The times this PC wrote itself: rows' making, its own tombstones and Revokes; never a time a record carries (P13). */
   private ownTimes(): string[] {
-    return [...this.devices.filter(row => !row.imported && row.untrusted_created_at !== row.created_at).map(row => row.created_at), ...(this.joinedRows?.rows() ?? []).map(row => row.confirmed_at),
-      ...this.evidence?.times() ?? []];
+    return [...this.devices.filter(row => !row.imported && row.untrusted_created_at !== row.created_at).map(row => row.created_at), ...(this.joinedRows?.rows() ?? []).map(row => row.confirmed_at)];
   }
 
   /** An unstamped Step-1 registry row, including a pairing written during rollback. */
@@ -841,23 +750,6 @@ export class DeviceStore {
     const times = this.ownTimes();
     const last = Math.max(Number.NEGATIVE_INFINITY, ...times.map((t) => Date.parse(t)).filter((t) => Number.isFinite(t)));
     return new Date(Math.max(now, last + 1)).toISOString();
-  }
-
-  /** The tombstone file as the evidence writes it (P13), written only when it changed. */
-  private refreshTombstones(): void {
-    const next = this.evidence!.tombstones();
-    if (JSON.stringify(next) !== JSON.stringify(this.tombstones)) this.writeTombstones(next);
-  }
-
-  /**
-   * Whether the evidence keeps this row out (P13): a Revoke of its key stands, or a standing marker of its key covers
-   * it. A marker covers a row of its account, or one that names no account while this PC is in that account, unless
-   * that row names no account and was paired here knowing every standing removal of the marker (`paired_over`).
-   */
-  private coveredByEvidence(device: Pick<StoredDevice, "relay_public_key" | "account" | "paired_over" | "before_move">): boolean {
-    // A move changes membership, not which account's existing removal evidence covers this pairing.
-    const before = device.before_move;
-    return this.evidence?.covers(before === undefined ? device : { ...device, account: before.account }, this.account()) ?? false;
   }
 
   /**
@@ -889,17 +781,14 @@ export class DeviceStore {
     const before = device.before_move;
     // A copy of a different PC's browser credential is not a pairing here. Keep twins witnessed before an identity reset.
     if (this.foreignSibling && device.imported && device.relay_public_key === undefined && !this.siblingLegacyCredential?.(device)) return true;
-    if (this.pc !== null && this.evidence === null && this.tombstones.some(t => t.record_id === "local" && t.key === device.relay_public_key)) return true;
-    // while a lock stands only a row confirmed on this PC's screen gets in, whether or not its teardown ran (P11, T46)
-    // a row whose last journal entry removed it is out, whether or not the start could finish that removal (P24)
+    if (this.pc !== null && this.tombstones.some(t => t.record_id === "local" && t.key === device.relay_public_key)) return true;
     if (this.failedRows.has(device.id) || (device.relay_public_key !== undefined && this.failedDenies.has(device.relay_public_key))) return true;
-    // main's own rule stays the floor under the evidence: a tombstone of this PC keeps its key out, whatever path took
-    // the evidence in or skipped it (P13, rule 1)
+    // a tombstone of this PC keeps its key out (P13, rule 1)
     const tombstoned = device.relay_public_key !== undefined
       && this.tombstones.some((t) => t.key === device.relay_public_key
         && tombstoneApplies(t, before)
         && (device.untrusted_created_at === device.created_at || !pairedHere(device) || this.later(t.removed_at, device.created_at, true)));
-    return tombstoned || (this.evidence !== null && (this.journalEnded(device.id) || this.coveredByEvidence(device)));
+    return tombstoned;
   }
 
   get accountError(): string | null {
@@ -917,22 +806,17 @@ export class DeviceStore {
   }
 
   private get revokeIntegrityError(): string | null {
-    return this.pc?.strict ?? this.evidence?.strict ?? this.journal?.strict ?? this.accountProblem ?? this.futureProblem;
+    return this.pc?.strict ?? this.journal?.strict ?? this.accountProblem;
   }
 
   private get accountIntegrityError(): string | null {
     return this.revokeIntegrityError ?? this.denyProblem ?? this.revokeAllIntent?.strict ?? this.joinedRows?.blocked() ?? null;
   }
 
-  /** A failed deny shuts out devices, not the PC's retry of a device removal. */
-  localRemovalRetry(): boolean {
-    return this.denyProblem !== null && this.revokeIntegrityError === null && this.error === null;
-  }
-
   /** No device gets in by a row or a code when the PC cannot trust its account state. */
   get failsClosed(): boolean {
     // one rule (S19): with the flag on, anything that makes account records refused makes only this PC get in
-    return (this.pc !== null || this.evidence !== null) && this.accountIntegrityError !== null;
+    return this.pc !== null && this.accountIntegrityError !== null;
   }
 
 
@@ -943,11 +827,7 @@ export class DeviceStore {
    */
   private migrate(): void {
     if (this.pc === null || this.error !== null) return;
-    // When removal replay was postponed, recovery checks the projected survivors,
-    // not the stale members on disk. A migrated binding needs no startup write.
-    if (this.futureProblem !== null && !this.pc.migrating) return;
-    const rows = this.futureProblem === null ? this.devices : this.devices.filter(row =>
-      !this.journalEnded(row.id) && !this.coveredByEvidence(row));
+    const rows = this.devices;
     const numbered = this.devices.flatMap((d) => d.origin === undefined || d.origin.from === "legacy" ? [] : [d.origin.admit_no]);
     try { this.pc.settlePending(rows); }
     catch (error) { this.pc.unwritten(error); return; }
@@ -1029,8 +909,8 @@ export class DeviceStore {
   gen(): number { return this.pc?.gen() ?? 0; }
 
   /** A list read is not local pairing: it cannot supersede any standing removal. */
-  admitsFromList(key: string, account: string): boolean {
-    return this.admissionVerdict(key, "list") === null && !this.isTombstoned(key) && !this.coveredByEvidence({ relay_public_key: key, account });
+  admitsFromList(key: string): boolean {
+    return this.admissionVerdict(key, "list") === null && !this.isTombstoned(key);
   }
 
   /** Hears every key a deny takes, in the deny turn, rows or not (Revoke, account remove, block, Revoke all). */
@@ -1067,7 +947,7 @@ export class DeviceStore {
    * (`recover`). Every guard is asked again in this turn, and only the very key and code reserved commit. A key a row
    * already holds gives that row the new origin and makes no second row (T5 in 2d).
    */
-  admitConfirmed(confirm: { codeId: string; key: string; label: string; source: "screen" | "recover"; by?: string; unrevokes?: readonly string[] }, now = Date.now()): DeviceMatch | null {
+  admitConfirmed(confirm: { codeId: string; key: string; label: string; source: "screen" | "recover"; by?: string }, now = Date.now()): DeviceMatch | null {
     const pending = this.pending;
     const reserved = pending?.reserved?.get(confirm.key);
     if (this.pc === null || pending === null || pending.id !== confirm.codeId || reserved === undefined || this.codeOver(pending, now)) return null;
@@ -1078,9 +958,6 @@ export class DeviceStore {
       ...(recovery ? { recoveredOver: recovery } : {}) });
     const pairingHere = confirm.source === "screen";
     if (!this.admits(confirm.key, proof, { pairingHere })) return null;
-    // a Revoke that stands keeps the key out unless this confirm names it (P13)
-    const revokes = this.evidence?.standingRevokes(confirm.key) ?? [];
-    if (revokes.some((revoke) => confirm.source === "recover" || !(confirm.unrevokes ?? []).includes(revoke.id))) return null;
     // a first-link code: the confirmed key waits to link, as a plain pairing of it would, and only its link admits it;
     // the code's other reservations end here, so it admits one key (T72, T7 in 2d)
     if (pending.waiting !== undefined) {
@@ -1113,7 +990,7 @@ export class DeviceStore {
 
   /** The drive member rows of `key` in `account` that stand here: what a signer of the account is on this PC. */
   private memberRows(key: string, account: string): StoredDevice[] {
-    return this.rowsOfKey(key).filter((d) => d.role === "drive" && d.account === account && d.origin !== undefined && !this.coveredByEvidence(d));
+    return this.rowsOfKey(key).filter((d) => d.role === "drive" && d.account === account && d.origin !== undefined);
   }
 
 
@@ -1356,8 +1233,7 @@ export class DeviceStore {
   private settleMemberRows(account: string, reason: ClearReason): void {
     const members = this.devices.filter(row => row.account === account || row.member_approved_in === account);
     if (!members.length) return;
-    // A removal that covered the member must not stop covering it just because its account field is gone.
-    const gone = members.filter(row => !keepsPairingOnUnlist(row) || this.coveredByEvidence(row));
+    const gone = members.filter(row => !keepsPairingOnUnlist(row));
     if (gone.length) this.drop(gone, "pc", reason);
     if (gone.length === members.length) return;
     // the sibling folder's copies of the kept rows lose the membership too, or once this PC is in that account again the
@@ -1571,9 +1447,8 @@ export class DeviceStore {
    * The account-joined rows GET /api/devices shows after `list`, which stays devices.json alone for its other callers.
    * A row is shown while it stands as admitted here (AccountRowSource.standing), in its hold or the wait after a start
    * too. One that can no longer sign in here is left out: expired (by its state or the clock), refused by the admission
-   * guard as its hold ended, or stale (accountRowStale: removal evidence, a tombstone, a freeze, the lock, a failed
-   * deny, unreadable account state). A key devices.json holds is listed once, as its row there. Reading it changes no
-   * row: no hold ends, nothing expires.
+   * guard as its hold ended, or stale (accountRowStale: a tombstone, a failed deny, unreadable account state). A key
+   * devices.json holds is listed once, as its row there. Reading it changes no row: no hold ends, nothing expires.
    */
   listAccountJoined(currentId: string | null): PairedDevice[] {
     return (this.joinedRows?.rows() ?? []).filter((row) => this.listsJoined(row)).map((row) => this.joinedAsPaired(row, currentId));
@@ -1998,7 +1873,7 @@ export class DeviceStore {
   sessionRow(id: string): { role: DeviceRole; key: string | undefined; provisional: boolean } | null {
     if (this.failsClosed) return null;
     const device = this.devices.find((d) => d.id === id);
-    // a row its evidence covers serves no request, whatever session it holds (S14); while the PC fails closed no
+    // a stale row serves no request, whatever session it holds (S14); while the PC fails closed no
     // session opens another stream either: only this PC itself gets in (S19, P8)
     if (device !== undefined && this.stale(device)) return null;
     if (device) {
@@ -2021,20 +1896,19 @@ export class DeviceStore {
   /**
    * Step 2 (S2-25): the account-joined rows (server/account/account-devices.ts), set only while Step 2 is on.
    * They never enter devices.json (P1); they sign in by relay AUTH with their registered key and are drive principals
-   * once usable, judged by the same evidence and freezes as a devices.json row.
+   * once usable, judged by the same Revokes as a devices.json row.
    */
   attachAccountRows(source: AccountRowSource | null): void { this.joinedRows = source; }
 
-  /** An account row as the order, evidence and freeze checks see a row: its key, this PC's account, its admission order. */
+  /** An account row as the order and Revoke checks see a row: its key, this PC's account, its admission order. */
   private joinedAsStored(row: AccountRow): StoredDevice {
     return { id: row.id, label: row.label, role: "drive", token_hash: "", relay_public_key: row.key, created_at: row.confirmed_at, last_seen_at: null, account: this.account() ?? undefined, origin: row.origin };
   }
 
   private accountRowStale(row: AccountRow, account = this.account()): boolean {
     if (account === null || (this.joinedRows?.account && this.joinedRows.account() !== account)) return true;
-    const stored = { ...this.joinedAsStored(row), account };
     return this.accountError !== null || this.failedRows.has(row.id) || this.failedDenies.has(row.key)
-      || this.isTombstoned(row.key) || this.coveredByEvidence(stored);
+      || this.isTombstoned(row.key);
   }
 
   /** One standing verdict for a proved list sign-in and its HTTP and WebSocket sessions. */
@@ -2189,7 +2063,7 @@ export class DeviceStore {
       id: row.id, label: row.label, role: "drive", token_hash: hash(randomBytes(32).toString("hex")), relay_public_key: link.key,
       // made at this write, not at its pairing, and after that removal even on a wall clock set back since: the row
       // is newer than the removal, so a stop before the tombstone is cleared leaves a row that the next start keeps
-      // (finishInterruptedWrites, or with the flag on RemovalEvidence.takeIn)
+      // (finishInterruptedWrites)
       created_at: removedAt !== undefined && removedAt >= at ? new Date(Date.parse(removedAt) + 1).toISOString() : at, last_seen_at: at, account: link.account, linked_at: at, link_moved_key: link.key !== link.oldKey, joined_by: vouched ? "service" : "code",
     };
     // no waiting row from here on: the end of its code, which this write brings, takes the rows that still wait
@@ -2310,7 +2184,7 @@ export class DeviceStore {
     // The list ID is derived from the key and unique on this PC; a pairing may choose a different member ID.
     const joined = rows[0];
     if (joined?.approval && !path.confirm && initial.origin?.from !== "pc") throw new AdmissionRefusedError();
-    const at = this.evidence === null ? initial.created_at : this.nextStamp(Date.parse(initial.created_at));
+    const at = initial.created_at;
     const admitted = { ...initial, created_at: at, ...(joined && initial.origin ? { origin: { ...initial.origin, at } } : {}) };
     const notice = joined && this.listNotice(joined);
     const device = admitted;
@@ -2469,7 +2343,7 @@ export class DeviceStore {
     const paired = this.enrollRelay(label, publicKey, now, false, { addedBy: approval.addedBy, approvedIn: approval.addedBy === undefined ? undefined : this.approverAccount(approval.addedBy) ?? undefined, digits: true, pairingHere, role }, id);
     if (paired === null) return null;
     // written after the row, so a stop between the two leaves a row newer than its tombstone: the next start ends that
-    // Revoke (finishInterruptedWrites, or with the flag on RemovalEvidence.takeIn)
+    // Revoke (finishInterruptedWrites)
     if (approval.addedBy === undefined) this.clearTombstone(publicKey);
     return paired;
   }
@@ -2596,7 +2470,7 @@ export class DeviceStore {
       if (!same(digest, device.token_hash)) continue;
       this.pc?.refresh();
       if (this.failsClosed) return null;
-      // a row its evidence covers or a block freezes opens nothing, whichever way it signs in (S14, S22)
+      // a stale row opens nothing, whichever way it signs in (S14, S22)
       if (this.stale(device) || !this.memberAdmitted(device, now)) return null;
       this.noteSeen(device, now);
       return { id: device.id, label: device.label, role: device.role };
@@ -2749,11 +2623,6 @@ export class DeviceStore {
   /** The nodes the owner's tailnet requests are checked against (tailnet-nodes.ts); none on a store that has none. */
   attachTailnetNodes(nodes: TailnetNodes): void {
     this.tailnet = nodes;
-    // the nodes a durable denial names stay out across a restart, whether or not their own block landed
-    if (this.evidence !== null && this.evidence.strict === null) {
-      nodes.takeDenials(this.evidence.tailnetDenials());
-      nodes.liftBlockDenials(this.evidence.blockTailnetNodes());
-    }
   }
   private tailnet: TailnetNodes | null = null;
 
@@ -2808,9 +2677,8 @@ export class DeviceStore {
   }
 
   /**
-   * An account record's drop (a block, Not me included, or a member's remove) keeps the dropped rows' nodes out with it.
-   * Its deny already carries those nodes (removal evidence, `tailnet_nodes`), so a node block that fails here leaves the
-   * list closed for this run, and the next start blocks them from the deny (attachTailnetNodes).
+   * An account record's drop (a member's remove, or a list that no longer names the row) keeps the dropped rows' nodes
+   * out with it. A node block that fails here leaves the list closed for this run; the drop goes on.
    */
   private keepOutNodesOfRecordDrop(rows: readonly StoredDevice[]): void {
     try { this.keepOutNodesOf(rows); }
@@ -2824,7 +2692,7 @@ export class DeviceStore {
     if (!target) return false;
     // the nodes its credential came from are kept out before the row goes: a block not written removes nothing
     this.keepOutNodesOf(this.devices.filter((d) => d.id === id || (target.relay_public_key !== undefined && d.relay_public_key === target.relay_public_key)));
-    if (!this.pc && !this.evidence) {
+    if (!this.pc) {
       this.tombstone([target], Date.now());
       const key = target.relay_public_key;
       this.drop(this.devices.filter(d => d === target || (key !== undefined && d.relay_public_key === key && this.stale(d))), by);
@@ -2844,39 +2712,8 @@ export class DeviceStore {
     return true;
   }
 
-  /**
-   * `ovis recover --remove` (T70, T73): a removal at this PC of a row, by its id, or of a key, with or without a row
-   * here. Its Revoke stands and is journalled before the rows go. `user` is the OS user who ran it, on each journal line
-   * (P24). Only with the release flag on, and refused while this PC's account state is unreadable.
-   */
-  removeKey(input: { target: string; by: "local"; user?: string }): { removed: string[] } | { refused: "log_unreadable" | "unknown" } {
-    if (this.evidence === null || this.failsClosed) return { refused: "log_unreadable" };
-    const named = this.devices.find((d) => d.id === input.target);
-    const key = named !== undefined ? named.relay_public_key : isRelayPublicKey(input.target) ? input.target : undefined;
-    if (named === undefined && key === undefined) return { refused: "unknown" };
-    const gone = this.devices.filter((d) => d === named || (key !== undefined && d.relay_public_key === key));
-    this.keepOutNodesOf(gone);
-    const now = Date.now();
-    const evidence = this.evidence;
-    const denied = this.deny(key === undefined ? [] : [key], () => {
-      if (gone.length > 0) this.tombstone(gone, now);
-      else { evidence.addRevoke(key!, null, now); this.refreshTombstones(); this.dropWaiting([key!], "revoke"); }
-    });
-    // a deny not on disk writes nothing else: the rows stay out by row for this run and the PC closed (P8)
-    if (denied !== null) { this.keepOut(gone); throw denied; }
-    if (gone.length > 0) this.dropBeforeWrite(gone, "pc", "recover", undefined, input.user);
-    else {
-      try { this.journalEvent({ kind: "remove", how: "recover", key: key!, no: null, row: null, label: "", by: input.user ?? null, account: null }); } catch (error) {
-        this.denyProblem = `A removal could not be journalled (${error instanceof Error ? error.message : String(error)}): only this PC itself gets in until one is.`;
-        throw error;
-      }
-    }
-    return { removed: gone.map((d) => d.id) };
-  }
-
   /** The rows `gone` lose their access in one write; their sessions close and each removal is announced. */
   private drop(gone: readonly StoredDevice[], by: DeviceRemovedEvent["by"], why?: string, user?: string): void {
-    if (this.evidence !== null) { this.dropBeforeWrite(gone, by, why, undefined, user); return; }
     const next = this.devices.filter((d) => !gone.includes(d));
     // A valid older/manual registry can have devices without a gate timestamp. Removing its
     // last device must still leave durable evidence that this store was once gated.
@@ -2985,7 +2822,6 @@ export class DeviceStore {
       if (genFirst) this.pc?.raiseGen();
       write();
       if (!genFirst) this.pc?.raiseGen();
-      if (this.evidence?.onDisk === true) this.pc?.noteEvidenceWritten();
       // only the deny of the very key that failed ends its closing, and never while a Revoke all is unfinished on disk
       for (const key of keys) this.failedDenies.delete(key);
       this.settleDenies();
@@ -3009,14 +2845,11 @@ export class DeviceStore {
     if (this.failedDenies.size === 0 && this.failedRows.size === 0 && !existsSync(this.revokeAllPath)) this.denyProblem = null;
   }
 
-  /**
-   * A deny that did not land: its rows' sessions end and the rows are out for this run; nothing is written (P8). An
-   * account removal's rows are kept out by their key (failedDenies) alone, since which rows it covers is not known.
-   */
-  private keepOut(rows: readonly StoredDevice[], byRow = true): void {
+  /** A deny that did not land: its rows' sessions end and the rows are out for this run; nothing is written (P8). */
+  private keepOut(rows: readonly StoredDevice[]): void {
     if (this.failsClosed) this.recheckListedSessions();
     for (const device of rows) {
-      if (byRow) this.failedRows.add(device.id);
+      this.failedRows.add(device.id);
       const listeners = this.revocations.get(device.id);
       this.revocations.delete(device.id);
       for (const close of listeners ?? []) close();
@@ -3057,7 +2890,7 @@ export class DeviceStore {
 
   /**
    * Revoke all in P8's order: `revoke-all.json` first, then the gate, the codes, the candidates and every row out of
-   * memory with its sessions, then the evidence, the empty registry and the PC's account. A write that fails is thrown
+   * memory with its sessions, then the tombstones, the empty registry and the PC's account. A write that fails is thrown
    * after the closing; the file stays, and the next start finishes the work before serving (T20). `user`: the OS user
    * of `ovis recover --revoke-all`, journalled beside each removal (P24).
    */
@@ -3102,14 +2935,14 @@ export class DeviceStore {
       for (const device of gone) this.announceRemoval(device, "pc");
       if (unknown) {
         this.waitingForListedRestore = true;
-        this.tombstone(gone, Date.parse(now), "revoke_all");
+        this.tombstone(gone, Date.parse(now));
         this.save([], gate);
         this.pc?.clear("revoke_all", "pc");
         intent.awaitListed();
         return gone.map(row => row.id);
       }
       intent.finish(rows => this.completeRevokeAll(intent, rows, gate));
-      this.refreshAfterRevokeAll();
+      this.settleDenies();
     } catch (error) {
       this.denyProblem = `Revoke all could not be finished (${error instanceof Error ? error.message : String(error)}): only this PC itself gets in until it is.`;
       throw error;
@@ -3122,7 +2955,7 @@ export class DeviceStore {
     if (intent?.finish(rows => {
       this.pc?.raiseGen();
       this.completeRevokeAll(intent, rows, this.gateClosedAt ?? new Date().toISOString());
-    })) this.refreshAfterRevokeAll();
+    })) this.settleDenies();
   }
 
   /**
@@ -3137,9 +2970,8 @@ export class DeviceStore {
       this.waitingForListedRestore = true;
       throw new Error("account-devices.json is missing while Revoke all covers listed rows: only this PC itself gets in until it is restored.");
     }
-    if (this.evidence) this.joinedRows?.pruneDenied(this.evidence, "revoke_all");
     const joined = this.joinedRows?.rows().filter(row => intent.covers(row.origin.admit_no)) ?? [];
-    this.tombstone([...rows, ...joined.map((row) => this.joinedAsStored(row))], Date.now(), "revoke_all");
+    this.tombstone([...rows, ...joined.map((row) => this.joinedAsStored(row))], Date.now());
     if (joined.length) this.joinedRows?.removeRows(joined.map(row => row.id), "revoke_all", id => this.closeAccountSessions(id), true);
     if (intent.remainingListedOnly) return;
     this.save([], gate);
@@ -3156,12 +2988,6 @@ export class DeviceStore {
       this.failedRows.delete(row.id);
       if (row.relay_public_key !== undefined) this.failedDenies.delete(row.relay_public_key);
     }
-  }
-
-  /** Only after the intent is unlinked can a successful retry clear its prior failure and publish the tombstones. */
-  private refreshAfterRevokeAll(): void {
-    this.settleDenies();
-    if (this.evidence?.strict === null && this.accountError === null) this.refreshTombstones();
   }
 
   /** The rows a Revoke all covers: those its pending file names, and every row this store holds now (T20). */
@@ -3235,12 +3061,6 @@ export class DeviceStore {
   /** Every key this PC keeps out, signed removal or not (a Revoke here, a record that no longer parses): /api/account/status `blocked`. */
   tombstoneKeys(): string[] { return [...new Set(this.tombstones.map((t) => t.key))]; }
 
-  /** Every key this PC holds a removal of its own against (holdsRemoval) that it can name: what it tells a device of its account. */
-  removalKeys(): string[] {
-    const keys = [...this.tombstoneKeys(), ...this.evidence?.tombstones().map((tombstone) => tombstone.key) ?? []];
-    return [...new Set(keys)].sort();
-  }
-
   /**
    * Whether the session of row `id`, signed in with `sessionKey`, is one of a device of this PC's account: a row the
    * account let in, or a pairing of the account's member. Its own row, as it stands now.
@@ -3252,16 +3072,6 @@ export class DeviceStore {
     if (joined !== null) return joined.key === sessionKey && joined.state !== "expired";
     const device = this.devices.find((candidate) => candidate.id === id);
     return device !== undefined && device.account === account && device.relay_public_key === sessionKey && !this.stale(device);
-  }
-
-  /**
-   * Whether this PC holds a removal of its own against `key`: a person's Revoke here, a signed removal or block it
-   * applied, or a removal a member handed it with an enrollment. Nothing the account service says unsigned is one.
-   */
-  holdsRemoval(key: string): boolean {
-    const account = this.account() ?? undefined;
-    return this.isTombstoned(key) || (this.evidence?.standingRevokes(key).length ?? 0) > 0 || this.accountHeld?.(key) === true
-      || this.coveredByEvidence({ relay_public_key: key, account });
   }
 
   /** The signed `add`s behind this PC's account rows, as received: what /api/account/status lists. One that no longer parses or names another key is left out. */
@@ -3357,7 +3167,7 @@ export class DeviceStore {
    * row holding the key is revoked, closing its sessions.
    */
   removeAccountKey(key: string, account: string, record: { id: string; issuedAt: string; by?: { device_id: string; label: string }; signed?: RemoveRecord }, now = Date.now()): boolean {
-    if (this.pc !== null && this.evidence === null) {
+    if (this.pc !== null) {
       this.resumeRevokeAll();
       this.assertAccountWritable();
       const matches = this.devices.filter(row => row.relay_public_key === key && (row.before_move?.account ?? row.account ?? this.account()) === account);
@@ -3380,34 +3190,7 @@ export class DeviceStore {
       return gone.length > 0 || listed.length > 0 || waiting;
     }
     const targets = this.devices.filter(d => d.relay_public_key === key && (d.before_move === undefined || d.before_move.account === account));
-    // a deny that failed earlier does not keep a removal from trying again: its landing is what ends the closing (P8)
-    if (this.evidence !== null) {
-      this.assertWritable();
-      const refused = this.pc?.strict ?? this.evidence.strict ?? this.accountProblem ?? this.futureProblem;
-      if (refused !== null) throw new Error(refused);
-    } else this.assertAccountWritable();
-    if (this.evidence !== null) {
-      // account-scoped evidence first, whatever rows this PC holds and with no time compared (T16 in 2d); every row
-      // it covers goes, row by row, and a Revoke this PC made is never coalesced into it (T22)
-      let added = false;
-      const denied = this.deny([key], () => {
-        const drop = this.account() === account ? rowDrop(this.joinedRows?.rowsByKey(key)[0], "remove") : undefined;
-        added = this.evidence!.addRemoval(key, account, { id: record.id, at: new Date(now).toISOString(), drop, ...(record.signed ? { records: [record.signed] } : {}), tailnetNodes: tailnetNodesOf(targets) });
-        this.refreshTombstones();
-      });
-      this.dropWaiting([key]);
-      // with no deny on disk the evidence cannot say which rows it covers: every row of the key goes for this run
-      if (denied !== null) {
-        this.keepOut(this.devices.filter((d) => d.relay_public_key === key), false);
-        for (const row of this.joinedRows?.rowsByKey(key) ?? []) this.closeAccountSessions(row.id);
-        throw denied;
-      }
-      const gone = this.devices.filter((d) => d.relay_public_key === key && this.coveredByEvidence(d));
-      const ids = (this.joinedRows?.rowsByKey(key) ?? []).filter((row) => this.coveredByEvidence(this.joinedAsStored(row))).map((row) => row.id);
-      this.keepOutNodesOfRecordDrop(gone);
-      this.dropBeforeWrite(gone, record.by, undefined, { ids, reason: "remove" });
-      return added || gone.length > 0 || ids.length > 0;
-    }
+    this.assertAccountWritable();
     // a pairing of this key made on this PC after the removal was signed wins: a replayed or late remove
     // leaves it and its key be, and takes only the key's other rows. Any other row goes, however late the remove
     // arrives (pairedHere).
@@ -3528,28 +3311,15 @@ export class DeviceStore {
   /** A pairing of a key on this PC names the account removals it knew (`paired_over`), and stands over them (P13, T23). */
   private knowingRemovals(device: StoredDevice): StoredDevice {
     if (device.relay_public_key === undefined || !pairedHere(device)) return device;
-    if (this.evidence === null) {
-      const marker = this.joinedRows?.observedRemoval?.(device.relay_public_key);
-      return marker && keepsPairingOnUnlist(device) ? { ...device, paired_over: [marker] } : device;
-    }
-    const over = this.evidence.pairedOver(device.relay_public_key);
-    return over.length ? { ...device, paired_over: over } : device;
+    const marker = this.joinedRows?.observedRemoval?.(device.relay_public_key);
+    return marker && keepsPairingOnUnlist(device) ? { ...device, paired_over: [marker] } : device;
   }
 
-  /**
-   * A pairing made on this PC (a code, or a comparison approved here) lets a removed key back in. With removal
-   * evidence it ends the Revokes of the key by name and leaves the account's markers standing (T21, T23).
-   */
+  /** A pairing made on this PC (a code, or a comparison approved here) lets a removed key back in. */
   private clearTombstone(key: string): void {
-    if (this.evidence !== null) {
-      if (this.accountError !== null) return;
-      this.evidence.unrevoke(key, "pc", Date.now());
-      this.refreshTombstones();
-      return;
-    }
     if (this.accountError !== null || !this.isTombstoned(key)) return;
     const next = this.tombstones.filter(t => t.key !== key);
-    if (this.pc && !this.evidence) { saveLocalRevokes(this.stateDirPath, next, key); this.tombstones = next; }
+    if (this.pc) { saveLocalRevokes(this.stateDirPath, next, key); this.tombstones = next; }
     else this.writeTombstones(next);
   }
 
@@ -3557,29 +3327,16 @@ export class DeviceStore {
    * Tombstones for the relay keys of rows this PC revokes, written before the revoke itself. The rows that wait to
    * link with one of those keys go next, before the revoke as well (dropWaiting).
    */
-  private tombstone(rows: readonly StoredDevice[], now: number, how: "revoke" | "revoke_all" = "revoke"): void {
-    // each Revoke is its own evidence, also of a key that already has a tombstone, and also while the tombstone files
-    // cannot be read, so it outlives their repair (P13)
+  private tombstone(rows: readonly StoredDevice[], now: number): void {
     // a Revoke is stamped after every row this store holds, whatever the wall clock says (P13)
-    if (this.pc !== null || this.evidence !== null) now = Date.parse(this.nextStamp(now));
-    if (this.evidence !== null && this.evidence.strict === null) {
-      for (const key of new Set(rows.flatMap((d) => d.relay_public_key ?? []))) this.evidence.addRevoke(key, rows.find((d) => d.relay_public_key === key)?.account ?? null, now, rowDrop(this.joinedRows?.rowsByKey(key)[0], how));
-    }
-    // the evidence holds the Revoke when it is sound; a tombstone file that cannot be read is left as it is (S19)
-    if (this.evidence !== null && this.evidence.strict === null) {
-      if (this.accountIntegrityError === null) this.refreshTombstones();
-      this.dropWaiting(rows.flatMap((d) => d.relay_public_key ?? []), "revoke");
-      return;
-    }
-    // evidence that cannot be trusted holds nothing: the Revoke leaves main's tombstone, which keeps the key out at once
-    // (stale) and becomes a Revoke at the first start that takes the evidence in (P13, rule 1)
+    if (this.pc !== null) now = Date.parse(this.nextStamp(now));
     const keys = [...new Set(rows.flatMap((d) => d.relay_public_key === undefined || this.tombstones.some(t => t.key === d.relay_public_key && t.record_id === "local") ? [] : [d.relay_public_key]))];
     const removedAt = new Date(now).toISOString();
     const next = [...this.tombstones,
       ...keys.map((key) => ({ key, account: rows.find((d) => d.relay_public_key === key)?.account ?? "", record_id: "local", removed_at: removedAt }))];
     if (keys.length) {
       // with the main file unreadable the revoke still wins: its tombstone waits beside it
-      if (this.accountProblem !== null || this.futureProblem !== null) {
+      if (this.accountProblem !== null) {
         const previous = readTombstones(this.pendingTombstonePath);
         if (previous === null) throw new Error("Cannot append a local Revoke to an unreadable pending file");
         const retained = previous.filter(row => !next.some(other => other.key === row.key && other.record_id === row.record_id));
@@ -3591,7 +3348,7 @@ export class DeviceStore {
   }
 
   private writeTombstones(next: AccountTombstone[]): void {
-    if (this.pc && !this.evidence) saveLocalRevokes(this.stateDirPath, next);
+    if (this.pc) saveLocalRevokes(this.stateDirPath, next);
     else writePrivateState(this.tombstonePath, { v: 1, tombstones: next });
     this.tombstones = next;
   }

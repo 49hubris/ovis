@@ -1,6 +1,5 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { AccountSnapshotError, parseAccountDevicesFile, type AccountJoinedRow, type AccountSnapshot, type AdmissionOrigin, type SnapshotDevice } from "../../shared/account-snapshot.ts";
-import type { RemovalEvidence } from "./removal-evidence.ts";
 import type { RowDrop } from "./row-drop-evidence.ts";
 import { isJsonObject } from "../http.ts";
 
@@ -29,7 +28,6 @@ export interface AccountRowSource {
   /** Whether row `id` stands as admitted here, read only: not expired, and out of its hold only through the admission guard. */
   standing(id: string): boolean;
   access(id: string): AccessAnswer;
-  pruneDenied(evidence: RemovalEvidence, legacyRevoke?: "revoke_all"): void;
   removeRows(ids: readonly string[], reason: DropReason, close?: (id: string) => void, durableDeny?: true): void;
   /** Authenticated use of the row on this PC (P9): a proved sign-in, or a request of its session. */
   seen(id: string): void;
@@ -55,7 +53,6 @@ export interface JournalEntry extends Pick<SnapshotDevice, "provider" | "two_ste
 export type AccessAnswer = { readonly ok: true } | { readonly refused: "join_hold"; readonly seconds: number | null } | { readonly refused: "admission" | "not_listed" | "expired" | "catching_up" };
 
 export interface AccountRowPorts {
-  readonly evidence?: RemovalEvidence;
   /** On disk when it returns; a drop already recorded for this admission is not repeated. */
   journal?(entry: JournalEntry): void;
   closeSessions(rowId: string, reason: DropReason): void;

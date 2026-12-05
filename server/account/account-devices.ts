@@ -6,7 +6,6 @@ import { accountLabel } from "../../shared/account-asker.ts";
 import type { SnapshotDevice, UsedReport } from "../../shared/account-snapshot.ts";
 import { writePrivateState } from "../private-state.ts";
 import { rowDrop } from "./row-drop-evidence.ts";
-import type { RemovalEvidence } from "./removal-evidence.ts";
 import { CLEARED, loadAccountDevices, type DevicesFile, type AccountRow, type AccountRowPorts, type AccountRowSource, type AccessAnswer, type DropReason, type JournalEntry, type ListCommit } from "./account-device-state.ts";
 export type { AccountRow, AccountRowPorts, AccountRowSource, AccessAnswer, DropReason, JournalEntry, ListCommit } from "./account-device-state.ts";
 export { accountRowsFor } from "./account-row-source.ts";
@@ -30,13 +29,7 @@ export class AccountDeviceStore implements AccountRowSource {
     const { file, error, foreign, legacy } = loadAccountDevices(this.path, serverId);
     this.legacy = legacy === true;
     this.file = foreign ? CLEARED : { ...file, devices: file.devices.filter(row => !ports.heldByDevicesJson(row.key)) };
-    this.error = error ?? (foreign ? ports.evidence?.strict ?? null : null);
-    if (foreign && this.error === null) {
-      for (const row of file.devices) {
-        const reason = this.recoveryReason(row, file.account, ports.evidence);
-        if (reason !== null) ports.journal?.(this.dropEntry(row, file.account, reason));
-      }
-    }
+    this.error = error;
     if (this.error === null && (foreign || this.file.devices.length !== file.devices.length)) this.write(this.file);
 
   }
@@ -84,26 +77,6 @@ export class AccountDeviceStore implements AccountRowSource {
 
   standing(id: string): boolean {
     return this.row(id)?.state === "live";
-  }
-
-  /** Startup replay: finish the journal before the registry. There are no sessions to close yet. */
-  pruneDenied(evidence: RemovalEvidence, legacyRevoke?: "revoke_all"): void {
-    const { account, devices } = this.file;
-    if (account === null) return;
-    const kept = devices.filter(row => {
-      const reason = this.recoveryReason(row, account, evidence, legacyRevoke);
-      if (reason === null) return true;
-      this.ports.journal?.(this.dropEntry(row, account, reason));
-      return false;
-    });
-    if (kept.length !== devices.length) this.write({ ...this.file, devices: kept });
-  }
-
-  private recoveryReason(row: AccountRow, account: string | null, evidence?: RemovalEvidence, legacyRevoke?: "revoke_all") {
-    const own = evidence?.dropFor(row.id, row.origin.admit_no);
-    if (own) return own.how;
-    const reason = account === null ? null : evidence?.accountRowDrop(row.key, account) ?? null;
-    return reason === "revoke" ? legacyRevoke ?? reason : reason;
   }
 
   private dropEntry(row: AccountRow, account: string | null, reason: DropReason): JournalEntry {

@@ -9,7 +9,6 @@ import { AccountDeviceStore } from "./account-devices.ts";
 import { listOrigins } from "./account-devices.test-helpers.ts";
 import { DeviceJournal } from "./device-journal.ts";
 import { PcAccountState } from "./pc-binding.ts";
-import { RemovalEvidence } from "./removal-evidence.ts";
 import { SafetyLog } from "./safety-log.ts";
 import { snapshotPorts } from "./snapshot-ports.ts";
 import { readSnapshot, type PageAnswer } from "./snapshot-read.ts";
@@ -30,7 +29,7 @@ function pc(dir = mkdtempSync(join(tmpdir(), "s2-24-ports-")), serverId = SERVER
   const safetyLog = SafetyLog.open(dir);
   const pcAccount = PcAccountState.open(dir);
   const journal = DeviceJournal.open(dir, () => safetyLog.ensureFile());
-  const devices = new DeviceStore(dir, null, null, { pc: pcAccount, removals: RemovalEvidence.open(dir, safetyLog), journal });
+  const devices = new DeviceStore(dir, null, null, { pc: pcAccount, journal });
   const rows = new AccountDeviceStore(dir, serverId, {
     now: Date.now, admitOrigin: listOrigins(), heldByDevicesJson: () => false, admits: () => true,
     journal: () => {}, closeSessions: () => {},
