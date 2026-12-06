@@ -22,7 +22,7 @@ import { openOutside } from "./openOutside.ts";
 import { choosableLinkBrowser, findBrowsers, linkBrowserChoices, linkBrowserFor, readLinkBrowser, webAddress, writeLinkBrowser, type FoundBrowsers, type LinkBrowser } from "./browsers.ts";
 import { BrowserTabs, type BrowserBounds } from "./browserTabs.ts";
 import { debuggingSwitch, readBrowserState, serverFrame, serverRequest } from "./browserState.ts";
-import { homedir, networkInterfaces } from "node:os";
+import { homedir, networkInterfaces, userInfo } from "node:os";
 import { commandState, installCommand, READ_TERMINAL_PATH, SHELL_PATH_SCRIPT, shellPath, writeLauncher, type CommandHost } from "./terminalCommand.ts";
 import { BrowserCdpDoor, doorPath } from "./browserCdp.ts";
 import { grantedPanes } from "../../../shared/browser-cdp-door.ts";
@@ -167,25 +167,27 @@ function writeCommand(): void {
   }
 }
 
-function programOutput(program: string, args: readonly string[], timeoutMs: number, env: Record<string, string> = {}): Promise<{ code: number | null; out: string }> {
+function programOutput(program: string, args: readonly string[], timeoutMs: number, env: Record<string, string> = {}, killSignal?: NodeJS.Signals): Promise<{ code: number | null; out: string }> {
   return new Promise((resolve) => {
-    execFile(program, args, { env: { ...process.env, ...env }, timeout: timeoutMs, windowsHide: true }, (error, stdout) => {
+    execFile(program, args, { env: { ...process.env, ...env }, timeout: timeoutMs, killSignal, windowsHide: true }, (error, stdout) => {
       resolve({ code: error === null ? 0 : typeof error.code === "number" ? error.code : null, out: String(stdout) });
     });
   });
 }
 
-async function terminalPath(): Promise<string> {
+async function terminalPath(): Promise<string | null> {
   if (process.platform === "win32") {
     const { code, out } = await programOutput("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", READ_TERMINAL_PATH], 15_000);
-    return code === 0 ? out : process.env["PATH"] ?? "";
+    return code === 0 ? out : null;
   }
-  const { out } = await programOutput(process.env["SHELL"] || "/bin/sh", ["-ilc", SHELL_PATH_SCRIPT], 5_000);
-  return shellPath(out) ?? process.env["PATH"] ?? "";
+  const shell = process.env["SHELL"] || (process.platform === "darwin" ? userInfo().shell : null) || "/bin/sh";
+  // Startup cannot wait for a shell profile that traps SIGTERM.
+  const { code, out } = await programOutput(shell, ["-ilc", SHELL_PATH_SCRIPT], 5_000, {}, process.platform === "darwin" ? "SIGKILL" : undefined);
+  return code === 0 ? shellPath(out) : null;
 }
 
 function commandHost(launcher: string): CommandHost {
-  return { platform: process.platform, home: homedir(), shell: process.env["SHELL"] || "/bin/zsh", launcher, isFile, terminalPath, run: async (program, args, env) => (await programOutput(program, args, 60_000, env)).code };
+  return { platform: process.platform, home: homedir(), shell: process.env["SHELL"] || "/bin/zsh", launcher, isFile, terminalPath: async () => await terminalPath() ?? process.env["PATH"] ?? "", run: async (program, args, env) => (await programOutput(program, args, 60_000, env)).code };
 }
 
 function ours(url: string): boolean {
@@ -327,10 +329,11 @@ async function launch(): Promise<void> {
     const saved = readSaved(savedPath);
     if (await endLeftover(saved.server)) await waitUntilEnded(saved.server!.pid, 10_000);
     const port = await choosePort(saved.port);
-    if (quitting) return;
     try {
+      const env = await serverEnv(process.env, { hc, stateDir, port, terminalPath, windowSecret, ...(cdpFile === null ? {} : { browserDoor: cdpFile }), ...(commandLauncher === null ? {} : { commandDir }) });
+      if (quitting) return;
       // recorded as soon as it runs, so a crash of the app before it listens still leaves its pid behind
-      const running = await startServer(programs, { ...serverEnv(process.env, { hc, stateDir, port, windowSecret, ...(cdpFile === null ? {} : { browserDoor: cdpFile }), ...(commandLauncher === null ? {} : { commandDir }) }), OVIS_DESKTOP_COMMAND_RECORD: savedPath }, log, 60_000, (child) => {
+      const running = await startServer(programs, { ...env, OVIS_DESKTOP_COMMAND_RECORD: savedPath }, log, 60_000, (child) => {
         spawning = child;
         if (child.pid === undefined) return;
         writeSaved(savedPath, { port, server: { pid: child.pid, bun: programs.serverBinary, started: processStartSync(child.pid), ready: false } });
