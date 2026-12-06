@@ -121,6 +121,17 @@ describe("environments", () => {
 });
 
 describe("withoutInherited", () => {
+  it.if(process.platform !== "win32")("does not use the macOS child's PATH to run the descriptor cleanup", () => {
+    const bin = tempDir();
+    const ran = join(bin, "ran");
+    writeFileSync(join(bin, "ls"), '#!/bin/sh\n: > "$PROBE_RAN"\n', { mode: 0o755 });
+    const [command, args] = withoutInherited("/bin/bash", ["-c", 'printf "%s" "$PATH"'], "/bin/bash", "darwin");
+    const child = spawnSync(command, args, { encoding: "utf8", env: { PATH: bin, PROBE_RAN: ran } });
+    expect(child.status).toBe(0);
+    expect(child.stdout).toBe(bin);
+    expect(existsSync(ran)).toBe(false);
+  });
+
   it.if(process.platform === "linux")("starts a program without the descriptors its parent left open", () => {
     const [command, args] = withoutInherited("ls", ["/proc/self/fd"]);
     // the parent holds fd 9 and 23 open across exec, as Chromium does
