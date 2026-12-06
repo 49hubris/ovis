@@ -296,7 +296,7 @@ export function AppearancePage() {
   const phone = useTouchPhone();
   return (
     <SettingsBare.Provider value={true}>
-    <SettingsGroup>
+    <SettingsGroup section="theme">
       <SettingsRow icon={SunMoon} label={t("Theme")} description={t("Dark and Light keep one look; System follows each device's own dark or light mode. The choice applies on every device.")} wide reset={["theme"]}>
         <Segmented label={t("Theme")} value={settings.theme} onChange={(theme) => update({ theme })} options={[{ value: "dark", label: t("Dark") }, { value: "light", label: t("Light") }, { value: "system", label: t("System") }]} />
       </SettingsRow>
@@ -323,7 +323,7 @@ export function AppearancePage() {
       </SettingsRow>
     </SettingsGroup>
 
-    <SettingsGroup>
+    <SettingsGroup section="interface">
       <SettingsRow icon={Rows3} label={t("Density")} description={t("On this device, Compact makes text one step smaller and rows shorter, so more fits on the screen. Comfortable is the roomier default.")} wide reset={["density"]}>
         <Segmented label={t("Density")} value={settings.density} onChange={(density) => update({ density })} options={[{ value: "comfortable", label: t("Comfortable") }, { value: "compact", label: t("Compact") }]} />
       </SettingsRow>

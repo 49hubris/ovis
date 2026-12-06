@@ -111,7 +111,7 @@ export function LaunchDefaultRow({ agent, name, mark, model, effort, efforts, on
   const suggestions = listed?.map((choice) => choice.id) ?? modelSuggestions(agent);
   const modelId = `settings-${agent}-launch-model`;
   return (
-    <SettingsRow mark={mark} label={name} htmlFor={modelId} wide resetAlso={{ changed: model !== "" || effort !== "" || draft !== "", restore: () => { setDraft(""); onReset(); } }}
+    <SettingsRow mark={mark} label={name} keywords={[t("Model"), ...(efforts.length > 0 ? [t("Effort")] : [])].join(" ")} htmlFor={modelId} wide resetAlso={{ changed: model !== "" || effort !== "" || draft !== "", restore: () => { setDraft(""); onReset(); } }}
       condition={invalid ? <span id={`${modelId}-error`} className="settings-condition" role="alert">{t("One model name, without spaces.")}</span>
         : missing !== null ? <span className="settings-condition models-missing">{missing === "not_installed" ? t("Not installed") : t("Sign in to {agent} to see its models", { agent: name })}</span> : undefined}>
       <span className="models-controls">
